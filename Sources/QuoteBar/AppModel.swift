@@ -208,6 +208,10 @@ enum QuoteFormat {
         return String(format: "%.2f", value)
     }
 
+    static func displayPrice(_ quote: Quote) -> String {
+        quote.darkPool == nil ? price(quote.last) : "$" + price(quote.last)
+    }
+
     static func signed(_ value: Double) -> String {
         let prefix = value > 0 ? "+" : ""
         return prefix + price(value)

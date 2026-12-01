@@ -306,7 +306,7 @@ struct WatchlistPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(quote.map { QuoteFormat.price($0.last) } ?? "--")
+            Text(quote.map(QuoteFormat.displayPrice) ?? "--")
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(ink)
                 .frame(width: QuoteTheme.priceWidth, alignment: .trailing)
@@ -327,7 +327,7 @@ struct WatchlistPanel: View {
     private var footer: some View {
         HStack {
             Text(editingSymbol == nil
-                 ? (model.lastError ?? "每 \(Int(model.refreshSeconds)) 秒刷新  腾讯 / 东财 / 新浪 / 同花顺 / 币安")
+                 ? (model.lastError ?? "每 \(Int(model.refreshSeconds)) 秒刷新  腾讯 / 东财 / 新浪 / 同花顺 / 币安 / OKX")
                  : "同一分组内拖动整行，右击完成")
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
