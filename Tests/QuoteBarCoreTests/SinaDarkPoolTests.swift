@@ -3,15 +3,12 @@ import Testing
 @testable import QuoteBarCore
 
 private let weekend = ISO8601DateFormatter().date(from: "2026-11-15T08:10:00Z")!
-private let weekendTsMs = String(Int64(weekend.addingTimeInterval(-5).timeIntervalSince1970 * 1000))
 private let nvda = Quote(symbol: .usStock("NVDA"), name: "英伟达", last: 162.85,
                          change: -3.34, changePercent: -2.01, source: .tencent)
 private let zhongji = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 494.81,
                             change: -37.38, changePercent: -7.02, source: .tencent)
 private let zhongjiHK = Quote(symbol: .hkStock("03308"), name: "中际旭创", last: 584.0,
                               change: -32.5, changePercent: -5.27, source: .sina)
-private let cxmt = Quote(symbol: .shStock("688825"), name: "长鑫科技", last: 39.27,
-                         change: -0.55, changePercent: -1.38, source: .tencent)
 private let zhipuHK = Quote(symbol: .hkStock("02513"), name: "智谱", last: 364.0,
                             change: 5.8, changePercent: 1.62, source: .sina)
 
@@ -30,60 +27,6 @@ var hq_str_btc_btcanthropicba="16:09:02,0,0,1345.49,0,1345.49,1349.99,1320,1334.
 var hq_str_fx_susdcnh="16:09:02,6.654200,6.654800,6.652300,61,6.652200,6.656100,6.650000,6.654200,离岸人民币（香港）,0.030000,0.001900,0.000917,,6.995700,6.642700,,2026-11-15";
 var hq_str_fx_susdhkd="16:09:02,7.837600,7.837800,7.831000,68,7.831000,7.837800,7.831000,7.837600,美元兑港元即期汇率,0.080000,0.006600,0.0008683,,7.849100,7.781500,,2026-11-15";
 """
-
-private let okxInstruments = """
-{"code":"0","msg":"","data":[
-  {"instId":"BTC-USDT-SWAP","instCategory":"1","state":"live"},
-  {"instId":"QUANT-USDT-SWAP","instCategory":"1","state":"live"},
-  {"instId":"NVDA-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"ZHONGJI-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"CXMT-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"ZHIPU-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"TENCENT-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"XIAOMI-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"ANTHROPIC-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"UNITREE-USDT-SWAP","instCategory":"3","state":"live"},
-  {"instId":"SUSPENDED-USDT-SWAP","instCategory":"3","state":"suspend"}
-]}
-"""
-
-private let okxTickers = """
-{"code":"0","msg":"","data":[
-  {"instType":"SWAP","instId":"BTC-USDT-SWAP","last":"91000","sodUtc0":"90000","volCcy24h":"12000","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"NVDA-USDT-SWAP","last":"153.15","sodUtc0":"152.94","volCcy24h":"2503582.38","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"ZHONGJI-USDT-SWAP","last":"74.99","sodUtc0":"78.70","volCcy24h":"499040.4","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"CXMT-USDT-SWAP","last":"5.914","sodUtc0":"5.996","volCcy24h":"2255065","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"ZHIPU-USDT-SWAP","last":"46.40","sodUtc0":"45.36","volCcy24h":"436121.47","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"TENCENT-USDT-SWAP","last":"44.666","sodUtc0":"45.844","volCcy24h":"11227.7","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"XIAOMI-USDT-SWAP","last":"3.282","sodUtc0":"3.388","volCcy24h":"904941","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"ANTHROPIC-USDT-SWAP","last":"103.27","sodUtc0":"105.47","volCcy24h":"3664253.53","ts":"\(weekendTsMs)"},
-  {"instType":"SWAP","instId":"UNITREE-USDT-SWAP","last":"112.17","sodUtc0":"115.19","volCcy24h":"395336.05","ts":"\(weekendTsMs)"}
-]}
-"""
-
-@Test func okxInstrumentAndTickerParsersKeepOnlyLiveEquitySwapsInUSDT() throws {
-    let slugs = try #require(SinaDarkPool.parseOKXEquitySwapSlugs(okxInstruments.data(using: .utf8)!))
-    #expect(slugs == ["NVDA", "ZHONGJI", "CXMT", "ZHIPU", "TENCENT", "XIAOMI", "ANTHROPIC", "UNITREE"])
-    #expect(!slugs.contains("BTC"))
-    #expect(!slugs.contains("QUANT"))
-    #expect(!slugs.contains("SUSPENDED"))
-
-    let parsed = SinaDarkPool.parseOKXSwapTickers(okxTickers.data(using: .utf8)!, allowedSlugs: slugs, at: weekend)
-    #expect(parsed["BTC"] == nil)
-    let zhongjiSnap = try #require(parsed["ZHONGJI"])
-    #expect(zhongjiSnap.last == 74.99)
-    #expect(zhongjiSnap.previous == 78.70)
-    #expect(zhongjiSnap.source == .okx)
-    #expect(zhongjiSnap.info.code == "ZHONGJI-USDT-SWAP")
-    #expect(zhongjiSnap.info.currency == "USDT")
-    #expect(zhongjiSnap.info.provider == "OKX")
-    #expect(zhongjiSnap.info.isUTC0Baseline == true)
-    #expect(zhongjiSnap.info.volume == 499040.4)
-
-    // Stale OKX quotes beyond 15 minutes are rejected.
-    let stale = SinaDarkPool.parseOKXSwapTickers(okxTickers.data(using: .utf8)!, allowedSlugs: slugs, at: weekend.addingTimeInterval(901))
-    #expect(stale.isEmpty)
-}
 
 @Test func darkSearchMatchesWholeCompanyOrUSTickerIncludesAHSharesAndExcludesIPO() {
     #expect(SinaDarkPool.candidates(darkSearch, matching: nvda).map(\.code) == [
@@ -262,63 +205,7 @@ private let dexKline = """
 
 @Suite(.serialized)
 struct SinaDarkPoolServiceTests {
-    @Test func okxNativeUsdtCoversAShareHKShareAndUSStocksWithoutSinaRequests() async throws {
-        let service = makeService()
-        defer { service.session.invalidateAndCancel() }
-        DarkPoolProtocol.state.configure(
-            search: "HTTP_FAILURE",
-            quotes: "HTTP_FAILURE",
-            okxInstruments: okxInstruments,
-            okxTickers: okxTickers
-        )
-
-        let ant = Quote(symbol: .usStock("ANT"), name: "Anthropic", last: 106.45,
-                        change: 14.57, changePercent: 15.86, source: .tencent)
-        let xiaomi = Quote(symbol: .hkStock("01810"), name: "小米集团－Ｗ", last: 26.0,
-                           change: -0.72, changePercent: -2.7, source: .sina)
-        let regular: [SymbolID: Quote] = [
-            zhongji.symbol: zhongji,
-            zhongjiHK.symbol: zhongjiHK,
-            cxmt.symbol: cxmt,
-            zhipuHK.symbol: zhipuHK,
-            xiaomi.symbol: xiaomi,
-            nvda.symbol: nvda,
-            ant.symbol: ant,
-        ]
-
-        let overlaid = await service.overlayDarkPool(on: regular, at: weekend)
-
-        let aShare = try #require(overlaid[zhongji.symbol])
-        #expect(aShare.source == .okx)
-        #expect(aShare.last == 74.99)
-        #expect(abs(aShare.change - (74.99 - 78.70)) < 0.0001)
-        #expect(abs(aShare.changePercent - (74.99 / 78.70 - 1) * 100) < 0.0001)
-        #expect(aShare.darkPool?.code == "ZHONGJI-USDT-SWAP")
-        #expect(aShare.darkPool?.provider == "OKX")
-        #expect(aShare.darkPool?.currency == "USDT")
-        #expect(aShare.darkPool?.detail.contains("OKX") == true)
-        #expect(aShare.darkPool?.detail.contains("USDT") == true)
-
-        // H-share 03308 receives the exact same USD dark pool quote.
-        let hShare = try #require(overlaid[zhongjiHK.symbol])
-        #expect(hShare.last == 74.99)
-        #expect(hShare.darkPool?.code == "ZHONGJI-USDT-SWAP")
-
-        #expect(overlaid[cxmt.symbol]?.last == 5.914)
-        #expect(overlaid[zhipuHK.symbol]?.last == 46.40)
-        #expect(overlaid[xiaomi.symbol]?.last == 3.282)
-        #expect(overlaid[nvda.symbol]?.last == 153.15)
-        #expect(overlaid[ant.symbol]?.last == 103.27)
-        #expect(overlaid[ant.symbol]?.darkPool?.code == "ANTHROPIC-USDT-SWAP")
-
-        // Cached OKX instruments avoid repeat metadata fetches; zero Sina calls were needed.
-        _ = await service.overlayDarkPool(on: regular, at: weekend)
-        #expect(DarkPoolProtocol.state.okxInstrumentCount == 1)
-        #expect(DarkPoolProtocol.state.okxTickerCount == 2)
-        #expect(DarkPoolProtocol.state.searchCount == 0)
-    }
-
-    @Test func sinaFallbackConvertsNonUSFeedsToUSDWhenOKXUnavailable() async throws {
+    @Test func sinaDarkPoolConvertsNonUSFeedsToUSDAndNeverTouchesOKX() async throws {
         let service = makeService()
         defer { service.session.invalidateAndCancel() }
         let zhongjiSearch = "var suggestdata=\"中际旭创,71,btczhongjiusdt,btczhongjiusdt,中际旭创（暗盘）\";"
@@ -330,10 +217,12 @@ struct SinaDarkPoolServiceTests {
         )
         let aShare = try #require(overlaid[zhongji.symbol])
         let hShare = try #require(overlaid[zhongjiHK.symbol])
+        #expect(aShare.source == .sina)
         #expect(abs(aShare.last - (498.9235 / 6.6542)) < 0.0001)
         #expect(abs(hShare.last - (498.9235 / 6.6542)) < 0.0001)
         #expect(abs(aShare.change - ((498.9235 - 523.6419) / 6.6542)) < 0.0001)
         #expect(aShare.darkPool?.currency == "USD")
+        #expect(!DarkPoolProtocol.state.hosts.contains("www.okx.com"))
     }
 
     @Test func refreshPrefersUsdtFeedFallsBackToAlignedDexAndReturnsToRegularAtOpen() async throws {
@@ -434,7 +323,7 @@ private final class DarkPoolProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
-        let encoding: String.Encoding = (url.host == "quotes.sina.cn" || url.host == "www.okx.com")
+        let encoding: String.Encoding = (url.host == "quotes.sina.cn")
             ? .utf8
             : String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -448,52 +337,33 @@ private final class DarkPoolProtocol: URLProtocol, @unchecked Sendable {
         private var search = ""
         private var quotes = ""
         private var kline = ""
-        private var okxInstruments = ""
-        private var okxTickers = ""
         private var count = 0
         private var klines = 0
-        private var okxInstHits = 0
-        private var okxTickerHits = 0
+        private var recordedHosts: Set<String> = []
         private var quoteURL: String?
         var searchCount: Int { lock.withLock { count } }
         var klineCount: Int { lock.withLock { klines } }
-        var okxInstrumentCount: Int { lock.withLock { okxInstHits } }
-        var okxTickerCount: Int { lock.withLock { okxTickerHits } }
+        var hosts: Set<String> { lock.withLock { recordedHosts } }
         var lastQuoteURL: String? { lock.withLock { quoteURL } }
         func configure(
             search: String,
             quotes: String,
-            kline: String = "",
-            okxInstruments: String = "HTTP_FAILURE",
-            okxTickers: String = "HTTP_FAILURE"
+            kline: String = ""
         ) {
             lock.withLock {
                 self.search = search
                 self.quotes = quotes
                 self.kline = kline
-                self.okxInstruments = okxInstruments
-                self.okxTickers = okxTickers
                 count = 0
                 klines = 0
-                okxInstHits = 0
-                okxTickerHits = 0
+                recordedHosts = []
                 quoteURL = nil
             }
         }
         func updateQuotes(_ body: String) { lock.withLock { quotes = body } }
         func response(for url: URL) -> String {
             lock.withLock {
-                if url.host == "www.okx.com" {
-                    if url.path.contains("/public/instruments") {
-                        okxInstHits += 1
-                        return okxInstruments
-                    }
-                    if url.path.contains("/market/tickers") {
-                        okxTickerHits += 1
-                        return okxTickers
-                    }
-                    return "HTTP_FAILURE"
-                }
+                if let host = url.host { recordedHosts.insert(host) }
                 if url.host == "suggest3.sinajs.cn" { count += 1; return search }
                 if url.host == "hq.sinajs.cn" { quoteURL = url.absoluteString; return quotes }
                 if url.host == "quotes.sina.cn" { klines += 1; return kline.isEmpty ? "HTTP_FAILURE" : kline }

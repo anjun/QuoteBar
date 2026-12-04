@@ -84,22 +84,26 @@ public enum ProviderCodes {
         }
     }
 
-    public static func binanceSymbol(_ symbol: SymbolID) -> String? {
-        guard symbol.market == .crypto else { return nil }
-        return "\(symbol.code.uppercased())USDT"
+    public static func sinaCryptoCodes(_ symbol: SymbolID) -> [String] {
+        guard symbol.market == .crypto else { return [] }
+        let lower = symbol.code.lowercased()
+        return ["btc_btc\(lower)usdt", "btc_btc\(lower)usd"]
     }
 
-    public static func gateCurrencyPair(_ symbol: SymbolID) -> String? {
-        guard symbol.market == .crypto else { return nil }
-        return "\(symbol.code.uppercased())_USDT"
-    }
-
-    public static func cryptoCode(fromBinanceSymbol raw: String) -> String? {
-        CryptoCatalog.normalizeTicker(raw)
-    }
-
-    public static func cryptoCode(fromGatePair raw: String) -> String? {
-        CryptoCatalog.normalizeTicker(raw)
+    public static func cryptoCode(fromSinaCryptoKey key: String) -> String? {
+        let lower = key.lowercased()
+        guard lower.hasPrefix("btc_btc") else { return nil }
+        let suffix: String
+        if lower.hasSuffix("usdt") {
+            suffix = "usdt"
+        } else if lower.hasSuffix("usd") {
+            suffix = "usd"
+        } else {
+            return nil
+        }
+        let raw = String(lower.dropFirst("btc_btc".count).dropLast(suffix.count))
+        guard !raw.isEmpty else { return nil }
+        return CryptoCatalog.normalizeTicker(raw)
     }
 
     /// 同花顺分时代码，如伦敦金现 `218_AUUSDO`。没有对应页则返回 nil。

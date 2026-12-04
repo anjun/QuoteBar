@@ -92,7 +92,7 @@ import Testing
 
 @Suite(.serialized)
 struct QuoteServiceSearchTests {
-    @Test func searchAnthropicShortCircuitsInvalidBinance400AndNeverRetriesFallbackHost() async throws {
+    @Test func searchAnthropicProbesSinaOnlyAndNeverTouchesOverseasExchanges() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SearchMockProtocol.self]
         let service = QuoteService(session: URLSession(configuration: config), timeout: 2)
@@ -103,8 +103,22 @@ struct QuoteServiceSearchTests {
         let first = try #require(hits.first)
         #expect(first.symbol == .usStock("ANT"))
         #expect(first.name == "Anthropic")
-        #expect(SearchMockProtocol.state.hostHits("data-api.binance.vision") == 1)
+        #expect(SearchMockProtocol.state.hostHits("suggest3.sinajs.cn") == 1)
+        #expect(SearchMockProtocol.state.hostHits("data-api.binance.vision") == 0)
         #expect(SearchMockProtocol.state.hostHits("api.binance.com") == 0)
+        #expect(SearchMockProtocol.state.hostHits("api.gateio.ws") == 0)
+    }
+
+    @Test func searchProbesRemoteCryptoViaSinaSuggestAndExcludesDarkPoolCategory() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SearchMockProtocol.self]
+        let service = QuoteService(session: URLSession(configuration: config), timeout: 2)
+        defer { service.session.invalidateAndCancel() }
+        SearchMockProtocol.state.reset()
+
+        let hits = await service.search("aave")
+        #expect(hits.contains { $0.symbol == .crypto("AAVE") })
+        #expect(SearchMockProtocol.state.hostHits("suggest3.sinajs.cn") == 1)
     }
 }
 
@@ -117,8 +131,11 @@ private final class SearchMockProtocol: URLProtocol, @unchecked Sendable {
         let url = request.url!
         let (status, body) = Self.state.handle(url: url)
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        let encoding: String.Encoding = (url.host == "suggest3.sinajs.cn")
+            ? String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+            : .utf8
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocol(self, didLoad: body.data(using: encoding)!)
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -139,10 +156,11 @@ private final class SearchMockProtocol: URLProtocol, @unchecked Sendable {
                 return (200, #"v_hint="us~ant.oq~anthropic~anthropic~GP^us~antw.am~anthropic ai lab ecosystem etf~*~GP""#)
             case "searchapi.eastmoney.com":
                 return (200, #"{"QuotationCodeTable":{"Data":[{"Code":"ANT","Name":"Anthropic","MktNum":"105","QuoteID":"105.ANT","SecurityTypeName":"美股","Classify":"UsStock"}]}}"#)
-            case "data-api.binance.vision":
-                return (400, #"{"code":-1121,"msg":"Invalid symbol."}"#)
-            case "api.gateio.ws":
-                return (400, #"{"label":"INVALID_CURRENCY_PAIR"}"#)
+            case "suggest3.sinajs.cn":
+                if url.absoluteString.lowercased().contains("key=aave") {
+                    return (200, #"var suggestdata="BTCAAVEUSDT,71,btcaaveusdt,btcaaveusdt,AAVE,,AAVE,99,1,,92.94,,1";"#)
+                }
+                return (200, #"var suggestdata="Anthropic暗盘,71,btcantusdt,btcantusdt,Anthropic暗盘,,Anthropic暗盘,99,1,,122.73,,5";"#)
             default:
                 return (500, "")
             }

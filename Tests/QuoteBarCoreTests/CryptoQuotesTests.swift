@@ -2,41 +2,61 @@ import Foundation
 import Testing
 @testable import QuoteBarCore
 
-@Test func binanceTickerArrayMapsUSDTPairsToCryptoSpot() throws {
-    let quotes = try BinanceQuoteParser.parse(FixtureLoader.data("binance-ticker.json"))
-    let btc = try #require(quotes.first { $0.symbol == SymbolID.crypto("BTC") })
+@Test func sinaCryptoParserMapsUSDAndUSDTPairsAndRejectsDarkPoolFeeds() throws {
+    let body = """
+    var hq_str_btc_btcbtcusd="15:54:26,0.0000,0.0000,52853.1600,0,52853.1600,53637.5400,50304.0000,50351.3800,比特币美元指数(BTC/USD),26575.9500,2026-12-04,1381556766.9630,20119925.0000,USD,,0";
+    var hq_str_btc_btcdogeusdt="15:54:15,0.0000,0.0000,0.05643,0,0.05643,0.0576,0.05511,0.05517,狗狗币（DOGE/USDT）,263635263.0000,2026-12-04,14847761.7330,157012682859.0700,USD,,0";
+    var hq_str_btc_btcpepeusd="15:54:33,0.0000,0.0000,0.00000331,0,0.00000332,0.00000338,0.00000323,0.00000324,PEPE,3999553808497.0000,2026-12-04,13161236.0381,413772343402507.7500,USD,,0";
+    var hq_str_btc_btcnvdausdt="15:55:03,0.0000,0.0000,150.1300,0,150.1300,151.3400,142.8000,142.8800,英伟达（暗盘）,0.0000,2026-12-04,0.0000,0.0000,USD,,0";
+    var hq_str_btc_btcamdusdt="15:55:03,0.0000,0.0000,150.0000,0,150.0000,151.0000,142.0000,149.0000,AMDUSDT,0.0000,2026-12-04,0.0000,0.0000,USD,,0";
+    """
+    let quotes = SinaQuoteParser.parseCryptoQuotes(body)
+
+    let btc = try #require(quotes[.crypto("BTC")])
     #expect(btc.name == "比特币")
-    #expect(btc.last == 80000)
-    #expect(btc.change == 2000)
-    #expect(btc.changePercent == 2.564)
-    #expect(btc.source == .binance)
+    #expect(btc.last == 50351.38)
+    #expect(abs(btc.change - (50351.38 - 52853.16)) < 0.0001)
+    #expect(abs(btc.changePercent - ((50351.38 - 52853.16) / 52853.16 * 100)) < 0.0001)
+    #expect(btc.source == .sina)
     #expect(btc.symbol.market == .crypto)
     #expect(btc.symbol.kind == .spot)
     #expect(btc.shortDisplayName == "比特币")
 
-    let eth = try #require(quotes.first { $0.symbol == SymbolID.crypto("ETH") })
-    #expect(eth.name == "以太坊")
-    #expect(eth.last == 2500)
+    let doge = try #require(quotes[.crypto("DOGE")])
+    #expect(doge.name == "狗狗币")
+    #expect(doge.last == 0.05517)
+    #expect(doge.source == .sina)
+
+    let pepe = try #require(quotes[.crypto("PEPE")])
+    #expect(pepe.name == "PEPE")
+    #expect(pepe.last == 0.00000324)
+    #expect(pepe.source == .sina)
+
+    #expect(quotes[.crypto("NVDA")] == nil)
+    #expect(quotes[.crypto("AMD")] == nil)
 }
 
-@Test func binanceTickerObjectMapsMemeCoin() throws {
-    let quotes = try BinanceQuoteParser.parse(FixtureLoader.data("binance-ticker-pepe.json"))
-    let pepe = try #require(quotes.first)
-    #expect(pepe.symbol == SymbolID.crypto("PEPE"))
-    #expect(pepe.last == 0.00000409)
-    #expect(pepe.changePercent == 1.489)
-    #expect(pepe.source == .binance)
+@Test func sinaCryptoParserPrefersFresherTimestampWhenBothUSDAndUSDTExist() throws {
+    let body = """
+    var hq_str_btc_btctonusdt="07:59:58,0.0000,0.0000,1.6030,0,1.6030,1.6140,1.5850,1.6000,Toncoin,291746.7900,2026-07-01,466332.3571,2686354889.5600,USD,,0";
+    var hq_str_btc_btctonusd="15:54:00,0.0000,0.0000,1.8000,0,1.8000,1.8500,1.7900,1.8200,Toncoin,1000.0000,2026-12-04,1820.0000,2686354889.5600,USD,,0";
+    """
+    let quotes = SinaQuoteParser.parseCryptoQuotes(body)
+    let ton = try #require(quotes[.crypto("TON")])
+    #expect(ton.last == 1.82)
 }
 
-@Test func gateTickerDerivesChangeFromPercent() throws {
-    let quotes = try GateQuoteParser.parse(FixtureLoader.data("gate-ticker-btc.json"))
-    let btc = try #require(quotes.first)
-    #expect(btc.symbol == SymbolID.crypto("BTC"))
-    #expect(btc.last == 100)
-    #expect(btc.changePercent == 25)
-    #expect(abs(btc.change - 20) < 0.0001)
-    #expect(btc.source == .gate)
-    #expect(btc.name == "比特币")
+@Test func sinaCryptoSearchAcceptsCategory1CryptoAndRejectsCategory5DarkPools() {
+    let cryptoSuggest = #"var suggestdata="BTCAAVEUSDT,71,btcaaveusdt,btcaaveusdt,AAVE,,AAVE,99,1,,92.94,,1";"#
+    let hit = SinaQuoteParser.parseCryptoSearch(cryptoSuggest, matchingTicker: "aave")
+    #expect(hit == SearchHit(symbol: .crypto("AAVE"), name: "AAVE"))
+
+    let trumpSuggest = #"var suggestdata="BTCTRUMPUSD,71,btctrumpusd,btctrumpusd,特朗普币,,特朗普币,99,1,,0.818,,1";"#
+    let trumpHit = SinaQuoteParser.parseCryptoSearch(trumpSuggest, matchingTicker: "TRUMP")
+    #expect(trumpHit == SearchHit(symbol: .crypto("TRUMP"), name: "特朗普币"))
+
+    let darkPoolSuggest = #"var suggestdata="BTCNVDAUSDT,71,btcnvdausdt,btcnvdausdt,英伟达（暗盘）,,英伟达（暗盘）,99,1,,150.13,,5";"#
+    #expect(SinaQuoteParser.parseCryptoSearch(darkPoolSuggest, matchingTicker: "NVDA") == nil)
 }
 
 @Test func cryptoTickerNormalizationStripsPairSuffix() {
@@ -80,34 +100,34 @@ import Testing
     #expect(SearchResolver.resolve(query: "ytf", tencent: [], eastMoney: []).isEmpty)
 }
 
-@Test func providerCodesForCryptoPairs() {
+@Test func providerCodesForCryptoUseSinaBTCFeeds() {
     let btc = SymbolID.crypto("BTC")
-    #expect(ProviderCodes.binanceSymbol(btc) == "BTCUSDT")
-    #expect(ProviderCodes.gateCurrencyPair(btc) == "BTC_USDT")
+    #expect(ProviderCodes.sinaCryptoCodes(btc) == ["btc_btcbtcusdt", "btc_btcbtcusd"])
+    #expect(ProviderCodes.cryptoCode(fromSinaCryptoKey: "btc_btcbtcusd") == "BTC")
+    #expect(ProviderCodes.cryptoCode(fromSinaCryptoKey: "btc_btcdogeusdt") == "DOGE")
+    #expect(ProviderCodes.cryptoCode(fromSinaCryptoKey: "btc_btcnvda") == nil)
     #expect(ProviderCodes.sinaListCode(btc) == nil)
     #expect(ProviderCodes.tonghuashunTimeCode(btc) == nil)
 }
 
-@Test func cryptoStaysOnBinanceThenGate() {
-    #expect(QuoteSourceChain.sources(for: .crypto("BTC")) == [.binance, .gate])
+@Test func cryptoUsesSinaDomesticSourceOnly() {
+    #expect(QuoteSourceChain.sources(for: .crypto("BTC")) == [.sina])
 }
 
-@Test func binanceFillsCryptoThenGateCoversTheRest() {
+@Test func sinaBatchResolverFillsCryptoQuotes() {
     let btc = SymbolID.crypto("BTC")
     let eth = SymbolID.crypto("ETH")
-    let binance = Quote(symbol: btc, name: "比特币", last: 80000, change: 2000, changePercent: 2.5, source: .binance)
-    let gate = Quote(symbol: eth, name: "以太坊", last: 2500, change: 50, changePercent: 2, source: .gate)
+    let sinaBTC = Quote(symbol: btc, name: "比特币", last: 80000, change: 2000, changePercent: 2.5, source: .sina)
+    let sinaETH = Quote(symbol: eth, name: "以太坊", last: 2500, change: 50, changePercent: 2, source: .sina)
     let resolved = QuoteBatchResolver.resolve(
         symbols: [btc, eth],
         tencent: nil,
         eastMoney: nil,
-        sina: nil,
-        binance: [btc: binance],
-        gate: [eth: gate, btc: Quote(symbol: btc, name: "忽略", last: 1, change: 0, changePercent: 0, source: .gate)]
+        sina: [btc: sinaBTC, eth: sinaETH]
     )
-    #expect(resolved[btc]?.source == .binance)
+    #expect(resolved[btc]?.source == .sina)
     #expect(resolved[btc]?.last == 80000)
-    #expect(resolved[eth]?.source == .gate)
+    #expect(resolved[eth]?.source == .sina)
     #expect(resolved[eth]?.last == 2500)
 }
 
@@ -140,41 +160,33 @@ import Testing
 }
 
 @Suite(.serialized)
-struct CryptoQuoteServiceUTC0Tests {
-    @Test func binanceAndGateFallbackUseUTC0TradingDayEndpoints() async throws {
+struct CryptoQuoteServiceSinaTests {
+    @Test func cryptoQuotesUseSinaOnlyAndNeverTouchOverseasExchanges() async throws {
         let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [CryptoUTC0MockProtocol.self]
+        config.protocolClasses = [CryptoSinaMockProtocol.self]
         let service = QuoteService(session: URLSession(configuration: config), timeout: 2)
         defer { service.session.invalidateAndCancel() }
-        CryptoUTC0MockProtocol.state.reset()
+        CryptoSinaMockProtocol.state.reset()
 
-        let quotes = await service.quotes(for: [.crypto("BTC"), .crypto("ETH")])
+        let quotes = await service.quotes(for: [.crypto("BTC"), .crypto("DOGE")])
 
         let btc = try #require(quotes[.crypto("BTC")])
-        #expect(btc.source == .binance)
-        #expect(btc.last == 55916.75)
-        #expect(btc.changePercent == -5.148)
+        #expect(btc.source == .sina)
+        #expect(btc.name == "比特币")
+        #expect(btc.last == 50351.38)
+        #expect(abs(btc.changePercent - ((50351.38 - 52853.16) / 52853.16 * 100)) < 0.0001)
 
-        let eth = try #require(quotes[.crypto("ETH")])
-        #expect(eth.source == .gate)
-        #expect(eth.last == 1566.03)
-        #expect(eth.changePercent == -5.16)
+        let doge = try #require(quotes[.crypto("DOGE")])
+        #expect(doge.source == .sina)
+        #expect(doge.name == "狗狗币")
+        #expect(doge.last == 0.05517)
 
-        let urls = CryptoUTC0MockProtocol.state.capturedURLs()
-        let binanceURL = try #require(urls.first { $0.host == "data-api.binance.vision" })
-        let binanceItems = URLComponents(url: binanceURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        #expect(binanceURL.path == "/api/v3/ticker/tradingDay")
-        #expect(binanceItems.first { $0.name == "timeZone" }?.value == "0")
-
-        let gateURL = try #require(urls.first { $0.host == "api.gateio.ws" })
-        let gateItems = URLComponents(url: gateURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        #expect(gateURL.path == "/api/v4/spot/tickers")
-        #expect(gateItems.first { $0.name == "currency_pair" }?.value == "ETH_USDT")
-        #expect(gateItems.first { $0.name == "timezone" }?.value == "utc0")
+        let hosts = Set(CryptoSinaMockProtocol.state.capturedURLs().compactMap(\.host))
+        #expect(hosts == ["hq.sinajs.cn"])
     }
 }
 
-private final class CryptoUTC0MockProtocol: URLProtocol, @unchecked Sendable {
+private final class CryptoSinaMockProtocol: URLProtocol, @unchecked Sendable {
     static let state = State()
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -183,8 +195,9 @@ private final class CryptoUTC0MockProtocol: URLProtocol, @unchecked Sendable {
         let url = request.url!
         let (status, body) = Self.state.handle(url: url)
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        let encoding = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocol(self, didLoad: body.data(using: encoding)!)
         client?.urlProtocolDidFinishLoading(self)
     }
 
@@ -199,14 +212,16 @@ private final class CryptoUTC0MockProtocol: URLProtocol, @unchecked Sendable {
 
         func handle(url: URL) -> (Int, String) {
             lock.withLock { urls.append(url) }
-            switch url.host {
-            case "data-api.binance.vision":
-                return (200, #"[{"symbol":"BTCUSDT","priceChange":"-3034.76","priceChangePercent":"-5.148","lastPrice":"55916.75"}]"#)
-            case "api.gateio.ws":
-                return (200, #"[{"currency_pair":"ETH_USDT","last":"1566.03","change_percentage":"-5.16"}]"#)
-            default:
+            guard url.host == "hq.sinajs.cn" else {
                 return (404, "")
             }
+            let body = """
+            var hq_str_btc_btcbtcusdt="";
+            var hq_str_btc_btcbtcusd="15:54:26,0.0000,0.0000,52853.1600,0,52853.1600,53637.5400,50304.0000,50351.3800,比特币美元指数(BTC/USD),26575.9500,2026-12-04,1381556766.9630,20119925.0000,USD,,0";
+            var hq_str_btc_btcdogeusdt="15:54:15,0.0000,0.0000,0.05643,0,0.05643,0.0576,0.05511,0.05517,狗狗币（DOGE/USDT）,263635263.0000,2026-12-04,14847761.7330,157012682859.0700,USD,,0";
+            var hq_str_btc_btcdogeusd="";
+            """
+            return (200, body)
         }
     }
 }

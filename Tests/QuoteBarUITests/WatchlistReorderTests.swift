@@ -25,12 +25,12 @@ import Testing
 @Test func darkPoolDisplayPriceUsesDollarPrefixWhileSignedChangeStaysNumeric() {
     let regular = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 494.81,
                         change: -37.38, changePercent: -7.02, source: .tencent)
-    let darkInfo = DarkPoolInfo(code: "ZHONGJI-USDT-SWAP", name: "中际旭创（暗盘）", volume: 499040,
-                                quotedAt: Date(), currency: "USDT", provider: "OKX", isUTC0Baseline: true)
+    let darkInfo = DarkPoolInfo(code: "btc_btczhongjiusdt", name: "中际旭创（暗盘）", volume: 0,
+                                quotedAt: Date(), currency: "USD", provider: "", isUTC0Baseline: true)
     let dark = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 74.99,
-                     change: -3.71, changePercent: -4.71, source: .okx, darkPool: darkInfo)
+                     change: -3.71, changePercent: -4.71, source: .sina, darkPool: darkInfo)
     let lowDark = Quote(symbol: .shStock("688825"), name: "长鑫科技", last: 5.914,
-                        change: -0.082, changePercent: -1.37, source: .okx, darkPool: darkInfo)
+                        change: -0.082, changePercent: -1.37, source: .sina, darkPool: darkInfo)
 
     #expect(QuoteFormat.displayPrice(regular) == "494.81")
     #expect(QuoteFormat.displayPrice(dark) == "$74.99")

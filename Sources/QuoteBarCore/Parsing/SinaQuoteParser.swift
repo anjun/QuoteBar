@@ -30,6 +30,78 @@ public enum SinaQuoteParser {
         if key.hasPrefix("gb_") {
             return parseUS(key: key, fields: fields, at: date)
         }
+        if key.hasPrefix("btc_btc") {
+            return parseCrypto(key: key, fields: fields)?.quote
+        }
+        return nil
+    }
+
+    public static func parseCryptoQuotes(_ body: String) -> [SymbolID: Quote] {
+        var bestBySymbol: [SymbolID: (quote: Quote, timestamp: String, volume: Double)] = [:]
+        for match in QuotedRecordScanner.scan(body, prefix: "hq_str_") where match.key.hasPrefix("btc_btc") {
+            let fields = match.payload.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard let parsed = parseCrypto(key: match.key, fields: fields) else { continue }
+            if let existing = bestBySymbol[parsed.quote.symbol] {
+                if parsed.timestamp > existing.timestamp
+                    || (parsed.timestamp == existing.timestamp && parsed.volume > existing.volume) {
+                    bestBySymbol[parsed.quote.symbol] = parsed
+                }
+            } else {
+                bestBySymbol[parsed.quote.symbol] = parsed
+            }
+        }
+        return bestBySymbol.mapValues(\.quote)
+    }
+
+    static func parseCrypto(key: String, fields: [String]) -> (quote: Quote, timestamp: String, volume: Double)? {
+        guard fields.count >= 12,
+              let code = ProviderCodes.cryptoCode(fromSinaCryptoKey: key) else { return nil }
+        let rawName = fields[9].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawName.contains("暗盘") else { return nil }
+        let volume = TextDecode.double(fields[10]) ?? 0
+        // Reject Sina equity dark-pool feeds that intermittently flap to "<TICKER>USDT" with zero volume.
+        if rawName.uppercased() == "\(code)USDT", volume <= 0 {
+            return nil
+        }
+        guard let previous = TextDecode.double(fields[3]), previous.isFinite, previous > 0,
+              let last = TextDecode.double(fields[8]), last.isFinite, last > 0,
+              (last / previous * 100).isFinite else { return nil }
+        let change = last - previous
+        let changePercent = change / previous * 100
+        let symbol = SymbolID.crypto(code)
+        let displayName = CryptoCatalog.name(for: code) ?? (rawName.isEmpty ? code : rawName)
+        let timestamp = "\(fields[11]) \(fields[0])"
+        let quote = Quote(
+            symbol: symbol,
+            name: displayName,
+            last: last,
+            change: change,
+            changePercent: changePercent,
+            source: .sina
+        )
+        return (quote, timestamp, volume.isFinite ? volume : 0)
+    }
+
+    public static func parseCryptoSearch(_ body: String, matchingTicker ticker: String) -> SearchHit? {
+        guard let start = body.firstIndex(of: "\""), let end = body.lastIndex(of: "\""), start < end else { return nil }
+        let payload = TextDecode.unescapeUnicode(String(body[body.index(after: start)..<end]))
+        let normalizedTicker = CryptoCatalog.normalizeTicker(ticker) ?? ticker.uppercased()
+        let allowedCodes = Set([
+            "btc\(normalizedTicker.lowercased())usdt",
+            "btc\(normalizedTicker.lowercased())usd",
+        ])
+        for record in payload.split(separator: ";") {
+            let fields = record.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count > 12,
+                  fields[1] == "71",
+                  fields[12] == "1",
+                  allowedCodes.contains(fields[3].lowercased()) else { continue }
+            let rawName = fields[4].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawName.contains("暗盘") else { continue }
+            let name = CryptoCatalog.name(for: normalizedTicker)
+                ?? (rawName.isEmpty ? normalizedTicker : rawName)
+            return SearchHit(symbol: .crypto(normalizedTicker), name: name)
+        }
         return nil
     }
 

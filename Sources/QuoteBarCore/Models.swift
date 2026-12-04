@@ -135,9 +135,6 @@ public enum QuoteSource: String, Codable, Sendable {
     case eastMoney
     case sina
     case tonghuashun
-    case binance
-    case gate
-    case okx
 }
 
 public struct Quote: Equatable, Sendable {

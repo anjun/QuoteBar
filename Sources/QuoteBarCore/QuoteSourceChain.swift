@@ -3,7 +3,7 @@ import Foundation
 public enum QuoteSourceChain {
     public static func sources(for symbol: SymbolID) -> [QuoteSource] {
         if symbol.market == .crypto {
-            return [.binance, .gate]
+            return [.sina]
         }
         if ProviderCodes.tonghuashunTimeCode(symbol) != nil {
             return [.tonghuashun]
@@ -25,8 +25,6 @@ public enum QuoteBatchResolver {
         eastMoney: [SymbolID: Quote]?,
         sina: [SymbolID: Quote]?,
         tonghuashun: [SymbolID: Quote]? = nil,
-        binance: [SymbolID: Quote]? = nil,
-        gate: [SymbolID: Quote]? = nil,
         sinaOverlaysExisting: Bool = false
     ) -> [SymbolID: Quote] {
         var remaining = Set(symbols)
@@ -67,8 +65,6 @@ public enum QuoteBatchResolver {
             }
         }
         absorb(tonghuashun, source: .tonghuashun)
-        absorb(binance, source: .binance)
-        absorb(gate, source: .gate)
         return result
     }
 }

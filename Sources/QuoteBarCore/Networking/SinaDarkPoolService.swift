@@ -6,56 +6,12 @@ extension QuoteService {
         guard !targets.isEmpty else { return regular }
 
         var result = regular
-        var sinaCandidatesBySymbol: [SymbolID: [SinaDarkPoolCandidate]] = [:]
+        let sinaCandidatesBySymbol = await fetchSinaCandidates(for: targets, at: date)
 
-        // 1. Primary: OKX native USDT equity perpetuals (instCategory=3 *-USDT-SWAP).
-        let okxSlugs = await okxDarkPoolEquitySlugs(at: date)
-        var targetOKXSlugs: [SymbolID: String] = [:]
-        if !okxSlugs.isEmpty {
-            var dynamicLookupTargets: [Quote] = []
-            for quote in targets {
-                if let slug = SinaDarkPool.okxSwapSlug(for: quote) {
-                    if okxSlugs.contains(slug) {
-                        targetOKXSlugs[quote.symbol] = slug
-                    }
-                } else if quote.symbol.market != .us {
-                    dynamicLookupTargets.append(quote)
-                }
-            }
-            if !dynamicLookupTargets.isEmpty {
-                let discovered = await fetchSinaCandidates(for: dynamicLookupTargets, at: date)
-                sinaCandidatesBySymbol.merge(discovered) { _, new in new }
-                for quote in dynamicLookupTargets {
-                    if let slug = (discovered[quote.symbol] ?? []).lazy.compactMap({ SinaDarkPool.usdtSlug(fromSinaCode: $0.code) }).first(where: { okxSlugs.contains($0) }) {
-                        targetOKXSlugs[quote.symbol] = slug
-                    }
-                }
-            }
-            if !targetOKXSlugs.isEmpty {
-                let okxSnapshots = await fetchOKXSwapDarkPoolTickers(allowedSlugs: Set(targetOKXSlugs.values), at: date)
-                for quote in targets {
-                    guard let slug = targetOKXSlugs[quote.symbol],
-                          var snapshot = okxSnapshots[slug] else { continue }
-                    snapshot.info.name = "\(quote.name)（暗盘）"
-                    result[quote.symbol] = snapshot.overlay(quote)
-                }
-            }
-        }
-
-        // 2. Fallback: Sina dark pool (natively USD for US/OKX DEX, FX-unwound to USD for non-US feeds).
-        let unresolved = targets.filter { result[$0.symbol]?.darkPool == nil }
-        guard !unresolved.isEmpty else { return result }
-
-        let needCandidateLookup = unresolved.filter { sinaCandidatesBySymbol[$0.symbol] == nil }
-        if !needCandidateLookup.isEmpty {
-            let discovered = await fetchSinaCandidates(for: needCandidateLookup, at: date)
-            sinaCandidatesBySymbol.merge(discovered) { _, new in new }
-        }
-
-        let codes = Set(unresolved.flatMap { (sinaCandidatesBySymbol[$0.symbol] ?? []).map(\.code) }).sorted()
+        let codes = Set(targets.flatMap { (sinaCandidatesBySymbol[$0.symbol] ?? []).map(\.code) }).sorted()
         guard !codes.isEmpty else { return result }
 
-        let needsFX = unresolved.contains { $0.symbol.market != .us }
+        let needsFX = targets.contains { $0.symbol.market != .us }
         var snapshots: [String: SinaDarkPoolSnapshot] = [:]
         var fxRates = SinaFXRates()
         let batchSize = needsFX ? 48 : 50
@@ -76,7 +32,7 @@ extension QuoteService {
         }
 
         var selected: [(quote: Quote, snapshot: SinaDarkPoolSnapshot, divisor: Double)] = []
-        for quote in unresolved {
+        for quote in targets {
             let available: [(SinaDarkPoolSnapshot, Double)] = (sinaCandidatesBySymbol[quote.symbol] ?? [])
                 .compactMap { snapshots[$0.code] }
                 .filter { SinaDarkPool.matches(name: $0.info.name, code: $0.info.code, quote: quote, last: $0.last) }
@@ -124,42 +80,6 @@ extension QuoteService {
             }
         }
         return candidates
-    }
-
-    func okxDarkPoolEquitySlugs(at date: Date) async -> Set<String> {
-        if let cached = await darkPoolCache.okxSlugs(at: date) {
-            return cached
-        }
-        do {
-            let url = try urlWithQuery(
-                "https://www.okx.com/api/v5/public/instruments",
-                items: [("instType", "SWAP")]
-            )
-            let data = try await get(url, headers: [:])
-            guard let slugs = SinaDarkPool.parseOKXEquitySwapSlugs(data), !slugs.isEmpty else {
-                await darkPoolCache.setOKXSlugs([], at: date, failed: true)
-                return []
-            }
-            await darkPoolCache.setOKXSlugs(slugs, at: date)
-            return slugs
-        } catch {
-            await darkPoolCache.setOKXSlugs([], at: date, failed: true)
-            return []
-        }
-    }
-
-    func fetchOKXSwapDarkPoolTickers(allowedSlugs: Set<String>, at date: Date) async -> [String: SinaDarkPoolSnapshot] {
-        guard !allowedSlugs.isEmpty else { return [:] }
-        do {
-            let url = try urlWithQuery(
-                "https://www.okx.com/api/v5/market/tickers",
-                items: [("instType", "SWAP")]
-            )
-            let data = try await get(url, headers: [:])
-            return SinaDarkPool.parseOKXSwapTickers(data, allowedSlugs: allowedSlugs, at: date)
-        } catch {
-            return [:]
-        }
     }
 
     func darkPoolCandidates(for quote: Quote, at date: Date) async -> [SinaDarkPoolCandidate] {

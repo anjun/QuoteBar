@@ -30,18 +30,25 @@ public struct QuoteService: Sendable {
             return tencent?[id] == nil && eastMoney?[id] == nil && !id.isUSIndex
         }
         let sina = sinaTargets.isEmpty ? nil : try? await fetchSina(sinaTargets, phase: usPhase, at: date)
+        let sinaCrypto = cryptoSymbols.isEmpty ? nil : try? await fetchSinaCrypto(cryptoSymbols)
+        let mergedSina: [SymbolID: Quote]?
+        switch (sina, sinaCrypto) {
+        case (nil, nil):
+            mergedSina = nil
+        case let (a?, nil):
+            mergedSina = a
+        case let (nil, b?):
+            mergedSina = b
+        case let (a?, b?):
+            mergedSina = a.merging(b) { _, new in new }
+        }
         let tonghuashun = thsSymbols.isEmpty ? nil : try? await fetchTonghuashun(thsSymbols)
-        let binance = cryptoSymbols.isEmpty ? nil : try? await fetchBinance(cryptoSymbols)
-        let missingCrypto = cryptoSymbols.filter { binance?[$0] == nil }
-        let gate = missingCrypto.isEmpty ? nil : try? await fetchGate(missingCrypto)
         let regular = QuoteBatchResolver.resolve(
             symbols: symbols,
             tencent: tencent,
             eastMoney: eastMoney,
-            sina: sina,
+            sina: mergedSina,
             tonghuashun: tonghuashun,
-            binance: binance,
-            gate: gate,
             sinaOverlaysExisting: overlayExtended
         )
         return await overlayDarkPool(on: regular, at: date)
@@ -127,71 +134,23 @@ public struct QuoteService: Sendable {
         return result
     }
 
-    func fetchBinance(_ symbols: [SymbolID], timeout: TimeInterval? = nil) async throws -> [SymbolID: Quote] {
-        let codes = symbols.compactMap(ProviderCodes.binanceSymbol)
+    func fetchSinaCrypto(_ symbols: [SymbolID], timeout: TimeInterval? = nil) async throws -> [SymbolID: Quote] {
+        let codes = symbols.flatMap(ProviderCodes.sinaCryptoCodes)
         guard !codes.isEmpty else { return [:] }
-        if let parsed = try? await fetchBinanceTicker(codes, timeout: timeout), !parsed.isEmpty {
-            return rekey(parsed, to: symbols) { ProviderCodes.binanceSymbol($0) }
+        var parsed: [SymbolID: Quote] = [:]
+        for offset in stride(from: 0, to: codes.count, by: 50) {
+            let batch = Array(codes[offset..<min(offset + 50, codes.count)])
+            let url = try url("https://hq.sinajs.cn/list=\(batch.joined(separator: ","))")
+            let data = try await get(url, headers: ["Referer": "https://finance.sina.com.cn/"], timeout: timeout)
+            guard let body = TextDecode.string(from: data, preferringGBK: true) else {
+                throw QuoteServiceError.decode
+            }
+            parsed.merge(SinaQuoteParser.parseCryptoQuotes(body)) { _, new in new }
         }
-        guard codes.count > 1 else { return [:] }
         var result: [SymbolID: Quote] = [:]
         for symbol in symbols {
-            guard let code = ProviderCodes.binanceSymbol(symbol) else { continue }
-            guard let parsed = try? await fetchBinanceTicker([code], timeout: timeout) else { continue }
-            if var quote = parsed.first {
-                quote.symbol = symbol
+            if let quote = parsed[symbol] {
                 result[symbol] = quote
-            }
-        }
-        return result
-    }
-
-    func fetchBinanceTicker(_ codes: [String], timeout: TimeInterval? = nil) async throws -> [Quote] {
-        let payload = "[" + codes.map { "\"\($0)\"" }.joined(separator: ",") + "]"
-        let hosts = [
-            "https://data-api.binance.vision",
-            "https://api.binance.com",
-        ]
-        var lastError: Error = QuoteServiceError.empty
-        for host in hosts {
-            do {
-                let url = try urlWithQuery("\(host)/api/v3/ticker/tradingDay", items: [
-                    ("symbols", payload),
-                    ("timeZone", "0"),
-                ])
-                let data = try await get(url, headers: [:], timeout: timeout)
-                let parsed = try BinanceQuoteParser.parse(data)
-                if !parsed.isEmpty {
-                    return parsed
-                }
-            } catch QuoteServiceError.http(400) {
-                throw QuoteServiceError.http(400)
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError
-    }
-
-    func fetchGate(_ symbols: [SymbolID], timeout: TimeInterval? = nil) async throws -> [SymbolID: Quote] {
-        var result: [SymbolID: Quote] = [:]
-        for symbol in symbols {
-            guard let pair = ProviderCodes.gateCurrencyPair(symbol) else { continue }
-            let url = try urlWithQuery(
-                "https://api.gateio.ws/api/v4/spot/tickers",
-                items: [
-                    ("currency_pair", pair),
-                    ("timezone", "utc0"),
-                ]
-            )
-            do {
-                let data = try await get(url, headers: [:], timeout: timeout)
-                if var quote = try GateQuoteParser.parse(data).first {
-                    quote.symbol = symbol
-                    result[symbol] = quote
-                }
-            } catch {
-                continue
             }
         }
         return result
@@ -212,27 +171,16 @@ public struct QuoteService: Sendable {
     }
 
     func probeCryptoTicker(_ ticker: String) async -> SearchHit? {
-        let symbol = SymbolID.crypto(ticker)
         let probeTimeout = min(timeout, 2.0)
-        return await withTaskGroup(of: SearchHit?.self) { group in
-            group.addTask {
-                if let quotes = try? await self.fetchBinance([symbol], timeout: probeTimeout), quotes[symbol] != nil {
-                    return CryptoCatalog.searchHit(for: ticker)
-                }
-                return nil
-            }
-            group.addTask {
-                if let quotes = try? await self.fetchGate([symbol], timeout: probeTimeout), quotes[symbol] != nil {
-                    return CryptoCatalog.searchHit(for: ticker)
-                }
-                return nil
-            }
-            for await hit in group {
-                if let hit {
-                    group.cancelAll()
-                    return hit
-                }
-            }
+        do {
+            let url = try urlWithQuery("https://suggest3.sinajs.cn/suggest/", query: [
+                "type": "71", "key": ticker, "name": "suggestdata",
+            ])
+            let data = try await get(url, headers: ["Referer": "https://finance.sina.com.cn/"], timeout: probeTimeout)
+            guard let body = TextDecode.string(from: data, preferringGBK: true),
+                  body.contains("var suggestdata=") else { return nil }
+            return SinaQuoteParser.parseCryptoSearch(body, matchingTicker: ticker)
+        } catch {
             return nil
         }
     }

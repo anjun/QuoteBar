@@ -71,68 +71,9 @@ enum SinaDarkPool {
     // Prefer a regular close to a dark-pool price that has stopped updating.
     static let maximumAge: TimeInterval = 15 * 60
 
-    private static let usOKXSlugAliases: [String: String] = [
-        "ANT": "ANTHROPIC",
-        "BRK": "BRKB",
-    ]
-
-    // Verified 1:1 ordinary-share OKX equity swaps (excludes multi-share ADRs such as BABA/JD/BIDU/LI).
-    private static let nonUSOKXSwapsBySymbol: [SymbolID: String] = [
-        .szStock("300308"): "ZHONGJI",
-        .hkStock("03308"): "ZHONGJI",
-        .shStock("688825"): "CXMT",
-        .shStock("603986"): "GIGADEV",
-        .hkStock("03986"): "GIGADEV",
-        .hkStock("02513"): "ZHIPU",
-        .hkStock("00100"): "MINIMAX",
-        .hkStock("00700"): "TENCENT",
-        .hkStock("01810"): "XIAOMI",
-        .hkStock("03690"): "MEITUAN",
-        .hkStock("01024"): "KUAISHOU",
-        .hkStock("09992"): "POPMART",
-        .hkStock("02269"): "WUXIBIO",
-    ]
-
-    private static let nonUSOKXSwapsByName: [String: String] = [
-        "中际旭创": "ZHONGJI",
-        "长鑫科技": "CXMT",
-        "兆易创新": "GIGADEV",
-        "智谱": "ZHIPU",
-        "宇树科技": "UNITREE",
-        "腾讯控股": "TENCENT",
-        "小米集团": "XIAOMI",
-        "美团": "MEITUAN",
-        "快手": "KUAISHOU",
-        "泡泡玛特": "POPMART",
-        "药明生物": "WUXIBIO",
-        "MINIMAX": "MINIMAX",
-    ]
-
     static func eligible(_ symbol: SymbolID, at date: Date) -> Bool {
         symbol.kind == .stock && [.sh, .sz, .hk, .us].contains(symbol.market)
             && MarketSession.phase(symbol.market, at: date) == .closed
-    }
-
-    static func okxSwapSlug(for quote: Quote) -> String? {
-        if quote.symbol.market == .us {
-            let code = quote.symbol.code.uppercased()
-            guard !code.isEmpty else { return nil }
-            return usOKXSlugAliases[code] ?? code
-        }
-        if let mapped = nonUSOKXSwapsBySymbol[quote.symbol] {
-            return mapped
-        }
-        let cleanedName = normalizeCompanyName(quote.name)
-        return nonUSOKXSwapsByName[cleanedName]
-    }
-
-    static func usdtSlug(fromSinaCode code: String) -> String? {
-        let lower = code.lowercased()
-        guard lower.hasPrefix("btc_btc"), lower.hasSuffix("usdt") else { return nil }
-        let middle = lower.dropFirst("btc_btc".count).dropLast("usdt".count)
-        guard !middle.isEmpty else { return nil }
-        let slug = String(middle).uppercased()
-        return usOKXSlugAliases[slug] ?? slug
     }
 
     private static func normalizeCompanyName(_ raw: String) -> String {
@@ -145,76 +86,6 @@ enum SinaDarkPool {
             text = String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return text
-    }
-
-    private struct OKXInstrumentsResponse: Decodable {
-        struct Instrument: Decodable {
-            var instId: String
-            var instCategory: String?
-            var state: String?
-        }
-        var data: [Instrument]?
-    }
-
-    static func parseOKXEquitySwapSlugs(_ data: Data) -> Set<String>? {
-        guard let decoded = try? JSONDecoder().decode(OKXInstrumentsResponse.self, from: data),
-              let items = decoded.data else { return nil }
-        let suffix = "-USDT-SWAP"
-        var slugs = Set<String>()
-        for item in items where item.instCategory == "3" && item.state == "live" && item.instId.uppercased().hasSuffix(suffix) {
-            let slug = String(item.instId.dropLast(suffix.count)).uppercased()
-            if !slug.isEmpty {
-                slugs.insert(slug)
-            }
-        }
-        return slugs
-    }
-
-    private struct OKXTickersResponse: Decodable {
-        struct Ticker: Decodable {
-            var instId: String
-            var last: String
-            var sodUtc0: String
-            var volCcy24h: String?
-            var vol24h: String?
-            var ts: String
-        }
-        var data: [Ticker]?
-    }
-
-    static func parseOKXSwapTickers(_ data: Data, allowedSlugs: Set<String>, at date: Date) -> [String: SinaDarkPoolSnapshot] {
-        guard let decoded = try? JSONDecoder().decode(OKXTickersResponse.self, from: data),
-              let tickers = decoded.data else { return [:] }
-        let suffix = "-USDT-SWAP"
-        var result: [String: SinaDarkPoolSnapshot] = [:]
-        for ticker in tickers {
-            let instID = ticker.instId.uppercased()
-            guard instID.hasSuffix(suffix) else { continue }
-            let slug = String(instID.dropLast(suffix.count))
-            guard allowedSlugs.contains(slug),
-                  let last = TextDecode.double(ticker.last), last.isFinite, last > 0,
-                  let sodUtc0 = TextDecode.double(ticker.sodUtc0), sodUtc0.isFinite, sodUtc0 > 0,
-                  let tsMs = Double(ticker.ts), tsMs.isFinite, tsMs > 0,
-                  (last / sodUtc0 * 100).isFinite else { continue }
-            let quotedAt = Date(timeIntervalSince1970: tsMs / 1000.0)
-            let age = date.timeIntervalSince(quotedAt)
-            guard age >= -60 && age <= maximumAge else { continue }
-            let rawVolume = ticker.volCcy24h.flatMap(TextDecode.double)
-                ?? ticker.vol24h.flatMap(TextDecode.double)
-                ?? 0
-            let volume = (rawVolume.isFinite && rawVolume >= 0) ? rawVolume : 0
-            let info = DarkPoolInfo(
-                code: instID,
-                name: slug,
-                volume: volume,
-                quotedAt: quotedAt,
-                currency: "USDT",
-                provider: "OKX",
-                isUTC0Baseline: true
-            )
-            result[slug] = SinaDarkPoolSnapshot(info: info, last: last, previous: sodUtc0, source: .okx)
-        }
-        return result
     }
 
     static func candidates(_ body: String, matching quote: Quote) -> [SinaDarkPoolCandidate] {
@@ -261,10 +132,7 @@ enum SinaDarkPool {
     }
 
     static func isUSDTFeed(code: String, provider: String) -> Bool {
-        if provider == "OKX" && code.uppercased().hasSuffix("-USDT-SWAP") {
-            return true
-        }
-        return code.lowercased().hasSuffix("usdt") && !provider.localizedCaseInsensitiveContains("DEX")
+        code.lowercased().hasSuffix("usdt") && !provider.localizedCaseInsensitiveContains("DEX")
     }
 
     static func isUSUsdtTickerName(code: String, name: String, provider: String) -> Bool {
@@ -426,13 +294,8 @@ actor SinaDarkPoolCache {
         var price: Double?
         var expiresAt: Date
     }
-    struct OKXSlugsEntry: Sendable {
-        var slugs: Set<String>
-        var expiresAt: Date
-    }
     private var entries: [String: Entry] = [:]
     private var baselines: [String: BaselineEntry] = [:]
-    private var okxSlugsEntry: OKXSlugsEntry?
 
     func get(_ key: String, at date: Date) -> [SinaDarkPoolCandidate]? {
         guard let entry = entries[key], date < entry.expiresAt else { return nil }
@@ -453,15 +316,5 @@ actor SinaDarkPoolCache {
     func setBaseline(_ price: Double?, key: String, expiresAt: Date, at date: Date) {
         if baselines.count > 500 { baselines = baselines.filter { $0.value.expiresAt > date } }
         baselines[key] = BaselineEntry(price: price, expiresAt: expiresAt)
-    }
-
-    func okxSlugs(at date: Date) -> Set<String>? {
-        guard let entry = okxSlugsEntry, date < entry.expiresAt else { return nil }
-        return entry.slugs
-    }
-
-    func setOKXSlugs(_ slugs: Set<String>, at date: Date, failed: Bool = false) {
-        let lifetime: TimeInterval = (failed || slugs.isEmpty) ? 60 : 21600
-        okxSlugsEntry = OKXSlugsEntry(slugs: slugs, expiresAt: date.addingTimeInterval(lifetime))
     }
 }
