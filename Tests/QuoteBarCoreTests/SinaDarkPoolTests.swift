@@ -116,8 +116,34 @@ var hq_str_fx_susdhkd="16:09:02,7.837600,7.837800,7.831000,68,7.831000,7.837800,
     #expect(zhipuRel.changeUSD < 0)
     #expect(zhipuRel.changePercent < 0)
 
-    // US stocks never attach relativeToPreviousClose.
-    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: fx, at: weekend) == nil)
+    // US stocks compute relative change directly in USD (no FX rate suffix in tooltip) during closed hours.
+    let usRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: weekend))
+    #expect(usRel.localCurrency == "USD")
+    #expect(usRel.fxRate == 1.0)
+    #expect(usRel.previousCloseLocal == 162.85)
+    #expect(usRel.previousCloseUSD == 162.85)
+    #expect(abs(usRel.changeUSD - (159.78 - 162.85)) < 0.0001)
+    #expect(abs(usRel.changePercent - ((159.78 / 162.85 - 1) * 100)) < 0.0001)
+    #expect(usRel.summary.contains("较上个交易日收盘"))
+    #expect(usRel.summary.contains("收盘价 $162.85"))
+    #expect(!usRel.summary.contains("汇率"))
+
+    // US pre-open overnight (Mon 02:30 EST = 07:30Z) and post-after-hours (Mon 21:00 EST = Tue 02:00Z) are active;
+    // pre-market / regular / after-hours are excluded.
+    let usOvernight = ISO8601DateFormatter().date(from: "2026-11-16T07:30:00Z")!
+    let usPostClose = ISO8601DateFormatter().date(from: "2026-11-17T02:00:00Z")!
+    let usPreMarket = ISO8601DateFormatter().date(from: "2026-11-16T10:00:00Z")!
+    let usAfterHours = ISO8601DateFormatter().date(from: "2026-11-16T22:00:00Z")!
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usOvernight) != nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usPostClose) != nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usPreMarket) == nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usAfterHours) == nil)
+
+    let rolledUS = Quote(symbol: .usStock("NVDA"), name: "英伟达", last: 165.0,
+                         change: 2.15, changePercent: 1.32, source: .tencent,
+                         previousClose: 162.85, quoteDay: "2026-11-16")
+    let rolledUSRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: rolledUS, fx: SinaFXRates(), at: usOvernight))
+    #expect(rolledUSRel.previousCloseLocal == 162.85)
 
     // Weekday pre-open (Monday 2026-11-16 09:26 CST = 01:26Z):
     // 1) Before provider date rollover (still Friday 2026-11-13): last is Friday's close.
@@ -333,8 +359,12 @@ struct SinaDarkPoolServiceTests {
         let firstQuote = try #require(first[nvda.symbol])
         #expect(firstQuote.darkPool?.code == "btc_btcnvdausdt")
         #expect(firstQuote.darkPool?.isUTC0Baseline == true)
-        #expect(firstQuote.darkPool?.relativeToPreviousClose == nil)
+        let firstRel = try #require(firstQuote.darkPool?.relativeToPreviousClose)
+        #expect(firstRel.localCurrency == "USD")
+        #expect(firstRel.previousCloseLocal == 162.85)
+        #expect(abs(firstRel.changePercent - ((159.78 / 162.85 - 1) * 100)) < 0.0001)
         #expect(firstQuote.darkPool?.detail.contains("UTC+0") == true)
+        #expect(firstQuote.darkPool?.detail.contains("较上个交易日收盘") == true)
         #expect(DarkPoolProtocol.state.klineCount == 0)
 
         // When *usdt goes stale, fall back to highest-volume DEX and align baseline via 08:00 kline.
@@ -344,6 +374,7 @@ struct SinaDarkPoolServiceTests {
         let secondQuote = try #require(second[nvda.symbol])
         #expect(secondQuote.darkPool?.code == "btc_btcnvda")
         #expect(secondQuote.darkPool?.isUTC0Baseline == true)
+        #expect(abs((secondQuote.darkPool?.relativeToPreviousClose?.changePercent ?? 0) - ((159.4951 / 162.85 - 1) * 100)) < 0.0001)
         #expect(abs(secondQuote.change - (159.4951 - 159.0)) < 0.0001)
         #expect(abs(secondQuote.changePercent - (159.4951 / 159.0 - 1) * 100) < 0.0001)
         #expect(DarkPoolProtocol.state.klineCount == 1)

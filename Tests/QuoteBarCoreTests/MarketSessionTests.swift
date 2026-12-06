@@ -43,8 +43,19 @@ import Testing
     #expect(MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 16, minute: 0)))
     #expect(MarketSession.isPreOpenOrAfterClose(.hk, at: saturday(tz: hongKong, hour: 12, minute: 0)))
 
-    // Non-CN/HK markets are never in this window.
-    for market in [SymbolID.Market.us, .qh, .metal, .crypto] {
+    // US: closed hours only (before 04:00 NY, from 20:00 NY, and weekends — never pre/regular/after-hours).
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 0, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 3, minute: 59)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 4, minute: 0)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 10, minute: 0)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 17, minute: 0)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 19, minute: 59)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 20, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: saturday(tz: newYork, hour: 12, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: sunday(tz: newYork, hour: 12, minute: 0)))
+
+    // Non-equity markets are never in this window.
+    for market in [SymbolID.Market.qh, .metal, .crypto] {
         #expect(!MarketSession.isPreOpenOrAfterClose(market, at: saturday(tz: shanghai, hour: 12, minute: 0)))
         #expect(!MarketSession.isPreOpenOrAfterClose(market, at: weekday(tz: shanghai, hour: 8, minute: 30)))
     }

@@ -20,29 +20,42 @@ public enum MarketSession {
         phase(market, at: date) != .closed
     }
 
-    /// 港股与 A 股「收盘后至次日开盘前」窗口（含盘后、周末、早盘 09:30 前，不含午休与正常交易时段）。
+    /// A 股、港股与美股「收盘后至次日开盘前」窗口：
+    /// - A 股 / 港股：盘后、周末及早盘 09:30 前（不含午休与正常交易时段）
+    /// - 美股：休市暗盘时段（周末及纽约时间 20:00 至次日 04:00 盘前开始前）
     public static func isPreOpenOrAfterClose(_ market: SymbolID.Market, at date: Date = Date()) -> Bool {
-        guard [.sh, .sz, .hk].contains(market) else { return false }
-        let zone = timeZone(for: market)
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        let weekday = calendar.component(.weekday, from: date)
-        if weekday == 1 || weekday == 7 { return true }
-        let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
-        let closeMinutes = market == .hk ? 16 * 60 : 15 * 60
-        return minutes < 9 * 60 + 30 || minutes >= closeMinutes
+        switch market {
+        case .sh, .sz, .hk:
+            let zone = timeZone(for: market)
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let weekday = calendar.component(.weekday, from: date)
+            if weekday == 1 || weekday == 7 { return true }
+            let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+            let closeMinutes = market == .hk ? 16 * 60 : 15 * 60
+            return minutes < 9 * 60 + 30 || minutes >= closeMinutes
+        case .us:
+            return phase(.us, at: date) == .closed
+        case .qh, .metal, .crypto:
+            return false
+        }
     }
 
-    /// 港股与 A 股交易日早盘开盘前（周一至周五 00:00–09:30 本地时间）。
+    /// 交易日早盘开盘前（A/H 为本地 00:00–09:30，美股为纽约时间 00:00–04:00）。
     static func isWeekdayPreOpen(_ market: SymbolID.Market, at date: Date = Date()) -> Bool {
-        guard [.sh, .sz, .hk].contains(market) else { return false }
+        let cutoffMinutes: Int
+        switch market {
+        case .sh, .sz, .hk: cutoffMinutes = 9 * 60 + 30
+        case .us: cutoffMinutes = 4 * 60
+        case .qh, .metal, .crypto: return false
+        }
         let zone = timeZone(for: market)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let weekday = calendar.component(.weekday, from: date)
         guard weekday != 1, weekday != 7 else { return false }
         let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
-        return minutes < 9 * 60 + 30
+        return minutes < cutoffMinutes
     }
 
     static func localDayString(for market: SymbolID.Market, at date: Date) -> String {

@@ -153,6 +153,12 @@ public enum SinaQuoteParser {
               let percent = TextDecode.double(fields[2]),
               let change = TextDecode.double(fields[4]) else { return nil }
         let symbol = usSymbol(fromSinaKey: key)
+        let previousClose = fields.count > 26
+            ? TextDecode.double(fields[26]).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+            : nil
+        let quoteDay = fields.count > 29
+            ? TextDecode.sinaUSMarketDay(timestamp: fields[25], year: fields[29])
+            : nil
         let phase = MarketSession.phase(.us, at: date)
         if (phase == .preMarket || phase == .afterHours),
            fields.count > 24,
@@ -166,7 +172,9 @@ public enum SinaQuoteParser {
                 last: extLast,
                 change: extChange,
                 changePercent: extPercent,
-                source: .sina
+                source: .sina,
+                previousClose: previousClose,
+                quoteDay: quoteDay
             )
         }
         return Quote(
@@ -175,7 +183,9 @@ public enum SinaQuoteParser {
             last: last,
             change: change,
             changePercent: percent,
-            source: .sina
+            source: .sina,
+            previousClose: previousClose,
+            quoteDay: quoteDay
         )
     }
 

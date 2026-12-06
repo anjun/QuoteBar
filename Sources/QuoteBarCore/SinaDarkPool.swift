@@ -27,8 +27,11 @@ public struct DarkPoolRelativeChange: Equatable, Sendable {
     public var summary: String {
         let pct = Self.formatPercent(changePercent)
         let usd = Self.formatSignedUSD(changeUSD)
-        let local = Self.formatPrice(previousCloseLocal)
         let closeUSD = Self.formatPrice(previousCloseUSD)
+        if localCurrency == "USD" {
+            return "较上个交易日收盘 \(pct)（\(usd)；收盘价 $\(closeUSD)）"
+        }
+        let local = Self.formatPrice(previousCloseLocal)
         let fx = String(format: "%.4f", fxRate)
         return "较上个交易日收盘 \(pct)（\(usd)；收盘价 \(local) \(localCurrency) ≈ $\(closeUSD)，汇率 \(fx)）"
     }
@@ -250,6 +253,7 @@ enum SinaDarkPool {
         switch market {
         case .sh, .sz: return "CNY"
         case .hk: return "HKD"
+        case .us: return "USD"
         default: return nil
         }
     }
@@ -258,16 +262,18 @@ enum SinaDarkPool {
         switch market {
         case .sh, .sz: return fx.usdcnh
         case .hk: return fx.usdhkd
+        case .us: return 1.0
         default: return nil
         }
     }
 
     /// Resolves the most recent completed trading day's local-currency close price.
-    /// On weekday mornings before 09:30, once a provider rolls its quote date to today,
-    /// `previousClose` holds the previous trading day's close even if `last` has reset or matched.
+    /// On weekday mornings before market open (09:30 for CN/HK, 04:00 NY for US),
+    /// once a provider rolls its quote date to today, `previousClose` holds the previous
+    /// trading day's close even if `last` has reset or matched.
     static func previousTradingDayClose(for quote: Quote, at date: Date) -> Double? {
         let market = quote.symbol.market
-        guard [.sh, .sz, .hk].contains(market) else { return nil }
+        guard [.sh, .sz, .hk, .us].contains(market) else { return nil }
         let validLast = (quote.last.isFinite && quote.last > 0) ? quote.last : nil
         let validPrev = quote.previousClose.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         if MarketSession.isWeekdayPreOpen(market, at: date),

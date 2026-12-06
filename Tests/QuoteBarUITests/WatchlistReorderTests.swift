@@ -66,9 +66,20 @@ import Testing
         fxRate: 6.6667
     )
 
+    let usNegative = DarkPoolRelativeChange(
+        previousCloseLocal: 138.81,
+        localCurrency: "USD",
+        previousCloseUSD: 138.81,
+        changeUSD: -4.36,
+        changePercent: -3.141,
+        fxRate: 1.0
+    )
+
     #expect(QuoteFormat.relativeCloseLabel(positive) == "较收盘 +2.27%")
     #expect(QuoteFormat.relativeCloseLabel(negative) == "较收盘 -1.34%")
     #expect(QuoteFormat.relativeCloseLabel(nearZero) == "较收盘 0.00%")
+    #expect(QuoteFormat.relativeCloseLabel(usNegative) == "较收盘 -3.14%")
+    #expect(!usNegative.summary.contains("汇率"))
     #expect(QuoteColorSign.of(changePercent: QuoteFormat.normalizedPercentValue(nearZero.changePercent)) == .flat)
 
     let suite = "QuoteBar.RelativeRowHeightTests.\(UUID().uuidString)"
@@ -77,13 +88,15 @@ import Testing
     let model = AppModel(defaults: defaults)
     let cn = SymbolID.szStock("300308")
     let hk = SymbolID.hkStock("02513")
-    model.watchlist = Watchlist(items: [cn, hk])
+    let us = SymbolID.usStock("NVDA")
+    model.watchlist = Watchlist(items: [cn, hk, us])
 
     let baseInfo = DarkPoolInfo(code: "btc_btczhongjiusdt", name: "中际旭创（暗盘）", volume: 0,
                                 quotedAt: Date(), currency: "USD", provider: "", isUTC0Baseline: true)
     model.quotes = [
         cn: Quote(symbol: cn, name: "中际旭创", last: 64.63, change: -3.50, changePercent: -5.14, source: .sina, darkPool: baseInfo),
         hk: Quote(symbol: hk, name: "智谱", last: 45.66, change: 0.90, changePercent: 2.02, source: .sina, darkPool: baseInfo),
+        us: Quote(symbol: us, name: "英伟达", last: 134.45, change: 0.61, changePercent: 0.46, source: .sina, darkPool: baseInfo),
     ]
     let withoutRelHost = NSHostingView(rootView: WatchlistPanel(model: model))
     withoutRelHost.layoutSubtreeIfNeeded()
@@ -93,9 +106,12 @@ import Testing
     cnInfo.relativeToPreviousClose = positive
     var hkInfo = baseInfo
     hkInfo.relativeToPreviousClose = negative
+    var usInfo = baseInfo
+    usInfo.relativeToPreviousClose = usNegative
     model.quotes = [
         cn: Quote(symbol: cn, name: "中际旭创", last: 64.63, change: -3.50, changePercent: -5.14, source: .sina, darkPool: cnInfo),
         hk: Quote(symbol: hk, name: "智谱", last: 45.66, change: 0.90, changePercent: 2.02, source: .sina, darkPool: hkInfo),
+        us: Quote(symbol: us, name: "英伟达", last: 134.45, change: 0.61, changePercent: 0.46, source: .sina, darkPool: usInfo),
     ]
     let withRelHost = NSHostingView(rootView: WatchlistPanel(model: model))
     withRelHost.layoutSubtreeIfNeeded()

@@ -27,6 +27,8 @@ import Testing
     #expect(us.last == 305.59)
     #expect(us.change == -0.34)
     #expect(us.changePercent == -0.11)
+    #expect(us.previousClose == 305.93)
+    #expect(us.quoteDay == "2026-08-17")
 
     let etf = try #require(quotes.first { $0.symbol == SymbolID.shETF("510300") })
     #expect(etf.last == 4.754)
@@ -119,6 +121,8 @@ import Testing
     #expect(aapl.last == 305.59)
     #expect(aapl.change == -0.34)
     #expect(aapl.changePercent == -0.11)
+    #expect(aapl.previousClose == 305.93)
+    #expect(aapl.quoteDay == "2026-08-17")
 
     let etf = try #require(quotes.first { $0.symbol.code == "510300" })
     #expect(etf.last == 4.756)

@@ -74,6 +74,22 @@ enum TextDecode {
         }
         return nil
     }
+
+    /// Parses Sina US regular-close timestamps such as `"Aug 17 04:00PM EDT"` with year `"2026"` into `"2026-08-17"`.
+    static func sinaUSMarketDay(timestamp: String, year: String) -> String? {
+        let trimmedYear = year.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedYear.count == 4, trimmedYear.allSatisfy(\.isNumber) else { return nil }
+        let parts = timestamp.split(whereSeparator: \.isWhitespace)
+        guard parts.count >= 2,
+              let month = usMonthNumber[parts[0].lowercased()],
+              let day = Int(parts[1]), (1...31).contains(day) else { return nil }
+        return String(format: "%@-%02d-%02d", trimmedYear, month, day)
+    }
+
+    private static let usMonthNumber: [String: Int] = [
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+    ]
 }
 
 struct JSONDouble: Decodable {
