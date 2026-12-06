@@ -53,7 +53,9 @@ public enum QuoteBatchResolver {
                             last: quote.last,
                             change: quote.change,
                             changePercent: quote.changePercent,
-                            source: quote.source
+                            source: quote.source,
+                            previousClose: quote.previousClose ?? existing.previousClose,
+                            quoteDay: quote.quoteDay ?? existing.quoteDay
                         )
                     } else if QuoteSourceChain.sources(for: id).contains(.sina) || id.isUSIndex {
                         result[id] = quote

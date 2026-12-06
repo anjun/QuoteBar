@@ -86,7 +86,7 @@ public struct QuoteService: Sendable {
         var lastError: Error = QuoteServiceError.empty
         for host in hosts {
             do {
-                let url = try url("\(host)/api/qt/ulist.np/get?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4&secids=\(secids)")
+                let url = try url("\(host)/api/qt/ulist.np/get?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4,f18,f124&secids=\(secids)")
                 let data = try await get(url, headers: [:])
                 let parsed = try EastMoneyQuoteParser.parse(data)
                 let keyed = rekey(parsed, to: symbols) { ProviderCodes.eastMoneySecID($0) }

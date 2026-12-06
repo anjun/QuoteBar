@@ -300,9 +300,15 @@ struct WatchlistPanel: View {
                             .accessibilityLabel("已固定到状态栏")
                     }
                 }
-                Text(symbol.code)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    Text(symbol.code)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if let relative = quote?.darkPool?.relativeToPreviousClose {
+                        darkPoolRelativeTag(relative)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -322,6 +328,23 @@ struct WatchlistPanel: View {
                 .frame(width: QuoteTheme.percentWidth, alignment: .trailing)
         }
         .contentShape(Rectangle())
+    }
+
+    private func darkPoolRelativeTag(_ relative: DarkPoolRelativeChange) -> some View {
+        let displayPercent = QuoteFormat.normalizedPercentValue(relative.changePercent)
+        let sign = QuoteColorSign.of(changePercent: displayPercent)
+        return HStack(spacing: 2) {
+            Text("较收盘")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Text(QuoteFormat.percent(displayPercent))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(QuoteTheme.signed(sign, scheme: colorScheme))
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .help(relative.summary)
+        .accessibilityLabel("较上个交易日收盘 \(QuoteFormat.percent(displayPercent))")
     }
 
     private var footer: some View {

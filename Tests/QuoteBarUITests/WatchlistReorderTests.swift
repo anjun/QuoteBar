@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import QuoteBarCore
+import SwiftUI
 import Testing
 @testable import QuoteBar
 
@@ -36,4 +38,66 @@ import Testing
     #expect(QuoteFormat.displayPrice(dark) == "$74.99")
     #expect(QuoteFormat.displayPrice(lowDark) == "$5.914")
     #expect(QuoteFormat.signed(dark.change) == "-3.710")
+}
+
+@Test @MainActor func darkPoolRelativeCloseFormatsCleanlyAndKeepsPanelRowHeightStable() {
+    let positive = DarkPoolRelativeChange(
+        previousCloseLocal: 440.0,
+        localCurrency: "CNY",
+        previousCloseUSD: 66.0165,
+        changeUSD: 1.5,
+        changePercent: 2.272,
+        fxRate: 6.665
+    )
+    let negative = DarkPoolRelativeChange(
+        previousCloseLocal: 362.6,
+        localCurrency: "HKD",
+        previousCloseUSD: 46.2819,
+        changeUSD: -0.6219,
+        changePercent: -1.3437,
+        fxRate: 7.8346
+    )
+    let nearZero = DarkPoolRelativeChange(
+        previousCloseLocal: 100.0,
+        localCurrency: "CNY",
+        previousCloseUSD: 15.0,
+        changeUSD: -0.0002,
+        changePercent: -0.0013,
+        fxRate: 6.6667
+    )
+
+    #expect(QuoteFormat.relativeCloseLabel(positive) == "较收盘 +2.27%")
+    #expect(QuoteFormat.relativeCloseLabel(negative) == "较收盘 -1.34%")
+    #expect(QuoteFormat.relativeCloseLabel(nearZero) == "较收盘 0.00%")
+    #expect(QuoteColorSign.of(changePercent: QuoteFormat.normalizedPercentValue(nearZero.changePercent)) == .flat)
+
+    let suite = "QuoteBar.RelativeRowHeightTests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = AppModel(defaults: defaults)
+    let cn = SymbolID.szStock("300308")
+    let hk = SymbolID.hkStock("02513")
+    model.watchlist = Watchlist(items: [cn, hk])
+
+    let baseInfo = DarkPoolInfo(code: "btc_btczhongjiusdt", name: "中际旭创（暗盘）", volume: 0,
+                                quotedAt: Date(), currency: "USD", provider: "", isUTC0Baseline: true)
+    model.quotes = [
+        cn: Quote(symbol: cn, name: "中际旭创", last: 64.63, change: -3.50, changePercent: -5.14, source: .sina, darkPool: baseInfo),
+        hk: Quote(symbol: hk, name: "智谱", last: 45.66, change: 0.90, changePercent: 2.02, source: .sina, darkPool: baseInfo),
+    ]
+    let withoutRelHost = NSHostingView(rootView: WatchlistPanel(model: model))
+    withoutRelHost.layoutSubtreeIfNeeded()
+    let baseHeight = withoutRelHost.fittingSize.height
+
+    var cnInfo = baseInfo
+    cnInfo.relativeToPreviousClose = positive
+    var hkInfo = baseInfo
+    hkInfo.relativeToPreviousClose = negative
+    model.quotes = [
+        cn: Quote(symbol: cn, name: "中际旭创", last: 64.63, change: -3.50, changePercent: -5.14, source: .sina, darkPool: cnInfo),
+        hk: Quote(symbol: hk, name: "智谱", last: 45.66, change: 0.90, changePercent: 2.02, source: .sina, darkPool: hkInfo),
+    ]
+    let withRelHost = NSHostingView(rootView: WatchlistPanel(model: model))
+    withRelHost.layoutSubtreeIfNeeded()
+    #expect(abs(withRelHost.fittingSize.height - baseHeight) < 1)
 }

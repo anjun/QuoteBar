@@ -15,6 +15,10 @@ public enum TencentQuoteParser {
                   let change = TextDecode.double(fields[31]),
                   let percent = TextDecode.double(fields[32]) else { continue }
             let name = fields.count > 1 ? fields[1] : symbol.code
+            let previousClose = fields.count > 4
+                ? TextDecode.double(fields[4]).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+                : nil
+            let quoteDay = fields.count > 30 ? TextDecode.localDay(fields[30]) : nil
             quotes.append(
                 Quote(
                     symbol: symbol,
@@ -22,7 +26,9 @@ public enum TencentQuoteParser {
                     last: last,
                     change: change,
                     changePercent: percent,
-                    source: .tencent
+                    source: .tencent,
+                    previousClose: previousClose,
+                    quoteDay: quoteDay
                 )
             )
         }

@@ -36,7 +36,7 @@ extension QuoteService {
             let available: [(SinaDarkPoolSnapshot, Double)] = (sinaCandidatesBySymbol[quote.symbol] ?? [])
                 .compactMap { snapshots[$0.code] }
                 .filter { SinaDarkPool.matches(name: $0.info.name, code: $0.info.code, quote: quote, last: $0.last) }
-                .compactMap { SinaDarkPool.normalizeToUSD($0, for: quote, fx: fxRates) }
+                .compactMap { SinaDarkPool.normalizeToUSD($0, for: quote, fx: fxRates, at: date) }
             if let bestSnapshot = SinaDarkPool.best(available.map(\.0), at: date),
                let matched = available.first(where: { $0.0.info.code == bestSnapshot.info.code }) {
                 selected.append((quote, matched.0, matched.1))
@@ -63,6 +63,12 @@ extension QuoteService {
                 best.previous = baseline / entry.divisor
                 best.info.isUTC0Baseline = true
             }
+            best.info.relativeToPreviousClose = SinaDarkPool.relativeToPreviousClose(
+                darkLastUSD: best.last,
+                for: entry.quote,
+                fx: fxRates,
+                at: date
+            )
             result[entry.quote.symbol] = best.overlay(entry.quote)
         }
         return result

@@ -222,6 +222,14 @@ enum QuoteFormat {
         return prefix + String(format: "%.2f%%", value)
     }
 
+    static func normalizedPercentValue(_ value: Double) -> Double {
+        abs(value) < 0.005 ? 0 : value
+    }
+
+    static func relativeCloseLabel(_ relative: DarkPoolRelativeChange) -> String {
+        "较收盘 \(percent(normalizedPercentValue(relative.changePercent)))"
+    }
+
     static func menuBarTitle(_ quote: Quote, style: MenuBarTitleStyle = .full) -> String {
         MenuBarTitle.text(name: quote.shortDisplayName, changePercent: quote.changePercent, style: style,
                          isDarkPool: quote.darkPool != nil)

@@ -11,12 +11,16 @@ import Testing
     #expect(sh.change == -26.21)
     #expect(sh.changePercent == -0.66)
     #expect(sh.source == .tencent)
+    #expect(sh.previousClose == 3982.65)
+    #expect(sh.quoteDay == "2026-08-18")
 
     let hk = try #require(quotes.first { $0.symbol == SymbolID.hkStock("00700") })
     #expect(hk.name == "腾讯控股")
     #expect(hk.last == 439.0)
     #expect(hk.change == -7.4)
     #expect(hk.changePercent == -1.66)
+    #expect(hk.previousClose == 446.4)
+    #expect(hk.quoteDay == "2026-08-18")
 
     let us = try #require(quotes.first { $0.symbol == SymbolID.usStock("AAPL") })
     #expect(us.name == "苹果")
@@ -100,12 +104,16 @@ import Testing
     #expect(abs(sh.last - 3959.0386) < 0.0001)
     #expect(abs(sh.change - (3959.0386 - 3982.6535)) < 0.0001)
     #expect(sh.source == .sina)
+    #expect(sh.previousClose == 3982.6535)
+    #expect(sh.quoteDay == "2026-08-18")
 
     let hk = try #require(quotes.first { $0.symbol.code == "00700" })
     #expect(hk.name == "腾讯控股")
     #expect(hk.last == 439.2)
     #expect(hk.change == -7.2)
     #expect(abs(hk.changePercent - (-1.613)) < 0.0001)
+    #expect(hk.previousClose == 446.4)
+    #expect(hk.quoteDay == "2026-08-18")
 
     let aapl = try #require(quotes.first { $0.symbol.code == "AAPL" })
     #expect(aapl.last == 305.59)
@@ -167,6 +175,21 @@ import Testing
     #expect(quotes.first?.symbol == SymbolID.usIndex("SPX"))
     #expect(abs((quotes.first?.last ?? 0) - 7713.675) < 0.0001)
     #expect(abs((quotes.first?.change ?? 0) - (7713.675 - 7714.0)) < 0.0001)
+}
+
+@Test func eastMoneyParserCapturesPreviousCloseAndQuoteDayAndToleratesDashPlaceholders() throws {
+    let json = """
+    {"data":{"diff":[
+      {"f2":440.0,"f3":-9.12,"f4":-44.13,"f12":"300308","f13":0,"f14":"中际旭创","f18":484.13,"f124":1796369676},
+      {"f2":"-","f3":"-","f4":"-","f12":"000001","f13":1,"f14":"停牌测试","f18":10.0,"f124":"-"}
+    ]}}
+    """.data(using: .utf8)!
+    let quotes = try EastMoneyQuoteParser.parse(json)
+    #expect(quotes.count == 1)
+    let quote = try #require(quotes.first)
+    #expect(quote.symbol == .szStock("300308"))
+    #expect(quote.previousClose == 484.13)
+    #expect(quote.quoteDay == "2026-12-04")
 }
 
 private let usNewYork = TimeZone(identifier: "America/New_York")!

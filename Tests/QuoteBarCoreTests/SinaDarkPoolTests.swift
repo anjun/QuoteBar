@@ -89,6 +89,75 @@ var hq_str_fx_susdhkd="16:09:02,7.837600,7.837800,7.831000,68,7.831000,7.837800,
     #expect(SinaDarkPool.normalizeToUSD(rawZhipu, for: zhipuHK, fx: SinaFXRates()) == nil)
 }
 
+@Test func relativeToPreviousCloseCalculatesAHDualListingAndHandlesPreOpenRolloverAndLunchBreak() throws {
+    let fx = SinaDarkPool.parseFXRates(darkQuotes)
+    let darkZhongjiUSD = 498.9235 / 6.6542
+    let darkZhipuUSD = 363.9044 / 7.8376
+
+    // Weekend: A-share uses USD/CNH; H-share dual-listing uses USD/HKD.
+    let aRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhongjiUSD, for: zhongji, fx: fx, at: weekend))
+    #expect(aRel.localCurrency == "CNY")
+    #expect(aRel.previousCloseLocal == 494.81)
+    #expect(abs(aRel.previousCloseUSD - (494.81 / 6.6542)) < 0.0001)
+    #expect(abs(aRel.changePercent - ((498.9235 / 494.81 - 1) * 100)) < 0.0001)
+    #expect(aRel.summary.contains("较上个交易日收盘"))
+    #expect(aRel.summary.contains("CNY"))
+    #expect(aRel.summary.contains("6.6542"))
+
+    let hRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhongjiUSD, for: zhongjiHK, fx: fx, at: weekend))
+    #expect(hRel.localCurrency == "HKD")
+    #expect(hRel.previousCloseLocal == 584.0)
+    #expect(abs(hRel.previousCloseUSD - (584.0 / 7.8376)) < 0.0001)
+    #expect(abs(hRel.changePercent - ((darkZhongjiUSD / (584.0 / 7.8376) - 1) * 100)) < 0.0001)
+
+    // HK-only 智谱: dark pool slightly below Friday close -> negative relative change even when UTC+0 is positive.
+    let zhipuRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhipuUSD, for: zhipuHK, fx: fx, at: weekend))
+    #expect(zhipuRel.localCurrency == "HKD")
+    #expect(zhipuRel.changeUSD < 0)
+    #expect(zhipuRel.changePercent < 0)
+
+    // US stocks never attach relativeToPreviousClose.
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: fx, at: weekend) == nil)
+
+    // Weekday pre-open (Monday 2026-11-16 09:26 CST = 01:26Z):
+    // 1) Before provider date rollover (still Friday 2026-11-13): last is Friday's close.
+    let mondayPreOpen = ISO8601DateFormatter().date(from: "2026-11-16T01:26:00Z")!
+    let unrolled = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 440.0,
+                         change: -44.13, changePercent: -9.12, source: .tencent,
+                         previousClose: 484.13, quoteDay: "2026-11-13")
+    let unrolledRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhongjiUSD, for: unrolled, fx: fx, at: mondayPreOpen))
+    #expect(unrolledRel.previousCloseLocal == 440.0)
+
+    // 2) After provider rolls over to Monday (2026-11-16) and call auction matches at 455.0:
+    //    previousClose (440.0) is Friday's close, NOT the auction match 455.0.
+    let rolledAuction = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 455.0,
+                              change: 15.0, changePercent: 3.41, source: .tencent,
+                              previousClose: 440.0, quoteDay: "2026-11-16")
+    let rolledRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhongjiUSD, for: rolledAuction, fx: fx, at: mondayPreOpen))
+    #expect(rolledRel.previousCloseLocal == 440.0)
+
+    // 3) Morning reset where Sina returns last == 0 before matching: still resolves via previousClose.
+    let resetZero = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 0,
+                          change: -440.0, changePercent: -100, source: .sina,
+                          previousClose: 440.0, quoteDay: "2026-11-16")
+    let parsed = SinaDarkPool.parse(darkQuotes)
+    let rawZhongji = try #require(parsed["btc_btczhongjiusdt"])
+    let normalizedReset = try #require(SinaDarkPool.normalizeToUSD(rawZhongji, for: resetZero, fx: fx, at: mondayPreOpen))
+    let resetRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: normalizedReset.snapshot.last, for: resetZero, fx: fx, at: mondayPreOpen))
+    #expect(resetRel.previousCloseLocal == 440.0)
+
+    // 4) Friday after close (2026-11-13 16:30 CST = 08:30Z): same day, uses Friday's close (last = 440.0), not Thursday's prevClose (484.13).
+    let fridayAfterClose = ISO8601DateFormatter().date(from: "2026-11-13T08:30:00Z")!
+    let afterCloseRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhongjiUSD, for: unrolled, fx: fx, at: fridayAfterClose))
+    #expect(afterCloseRel.previousCloseLocal == 440.0)
+
+    // 5) Lunch breaks (Monday 12:15 CST = 04:15Z for A-share; 12:30 HKT = 04:30Z for HK) are excluded.
+    let cnLunch = ISO8601DateFormatter().date(from: "2026-11-16T04:15:00Z")!
+    let hkLunch = ISO8601DateFormatter().date(from: "2026-11-16T04:30:00Z")!
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhongjiUSD, for: zhongji, fx: fx, at: cnLunch) == nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhipuUSD, for: zhipuHK, fx: fx, at: hkLunch) == nil)
+}
+
 @Test func darkParserUsesLatestRatherThanSearchReferenceAndKeepsMetadata() throws {
     let parsed = SinaDarkPool.parse(darkQuotes)
     let snapshot = try #require(parsed["btc_btczhongjiusdt"])
@@ -222,7 +291,36 @@ struct SinaDarkPoolServiceTests {
         #expect(abs(hShare.last - (498.9235 / 6.6542)) < 0.0001)
         #expect(abs(aShare.change - ((498.9235 - 523.6419) / 6.6542)) < 0.0001)
         #expect(aShare.darkPool?.currency == "USD")
+        let aRel = try #require(aShare.darkPool?.relativeToPreviousClose)
+        let hRel = try #require(hShare.darkPool?.relativeToPreviousClose)
+        #expect(abs(aRel.changePercent - ((498.9235 / 494.81 - 1) * 100)) < 0.0001)
+        #expect(abs(hRel.changePercent - (((498.9235 / 6.6542) / (584.0 / 7.8376) - 1) * 100)) < 0.0001)
+        #expect(aShare.darkPool?.detail.contains("较上个交易日收盘") == true)
+        #expect(hShare.darkPool?.detail.contains("HKD") == true)
         #expect(!DarkPoolProtocol.state.hosts.contains("www.okx.com"))
+    }
+
+    @Test func lunchBreakDarkPoolKeepsUTC0OverlayWithoutRelativePreviousClose() async throws {
+        let service = makeService()
+        defer { service.session.invalidateAndCancel() }
+        let lunch = ISO8601DateFormatter().date(from: "2026-11-16T04:15:00Z")! // Mon 12:15 CST/HKT
+        let lunchQuotes = darkQuotes
+            .replacingOccurrences(of: "2026-11-15", with: "2026-11-16")
+            .replacingOccurrences(of: "16:09:02", with: "12:14:00")
+        let search = "var suggestdata=\"中际旭创,71,btczhongjiusdt,btczhongjiusdt,中际旭创（暗盘）\";"
+        DarkPoolProtocol.state.configure(search: search, quotes: lunchQuotes)
+
+        let overlaid = await service.overlayDarkPool(
+            on: [zhongji.symbol: zhongji, zhongjiHK.symbol: zhongjiHK],
+            at: lunch
+        )
+        let aShare = try #require(overlaid[zhongji.symbol])
+        let hShare = try #require(overlaid[zhongjiHK.symbol])
+        #expect(aShare.darkPool != nil)
+        #expect(hShare.darkPool != nil)
+        #expect(aShare.darkPool?.relativeToPreviousClose == nil)
+        #expect(hShare.darkPool?.relativeToPreviousClose == nil)
+        #expect(aShare.darkPool?.detail.contains("较上个交易日收盘") == false)
     }
 
     @Test func refreshPrefersUsdtFeedFallsBackToAlignedDexAndReturnsToRegularAtOpen() async throws {
@@ -235,6 +333,7 @@ struct SinaDarkPoolServiceTests {
         let firstQuote = try #require(first[nvda.symbol])
         #expect(firstQuote.darkPool?.code == "btc_btcnvdausdt")
         #expect(firstQuote.darkPool?.isUTC0Baseline == true)
+        #expect(firstQuote.darkPool?.relativeToPreviousClose == nil)
         #expect(firstQuote.darkPool?.detail.contains("UTC+0") == true)
         #expect(DarkPoolProtocol.state.klineCount == 0)
 

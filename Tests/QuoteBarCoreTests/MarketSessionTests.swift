@@ -18,6 +18,38 @@ import Testing
     #expect(!MarketSession.isOpen(.hk, at: weekday(tz: hongKong, hour: 16, minute: 0)))
 }
 
+@Test func preOpenOrAfterCloseAppliesToAShareAndHKExcludingLunchBreak() {
+    // A-share: before 09:30, after 15:00, and weekends — never regular hours or 11:30-13:00 lunch.
+    #expect(MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 0, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 9, minute: 29)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 9, minute: 30)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 11, minute: 29)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 11, minute: 30)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 12, minute: 15)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 12, minute: 59)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 13, minute: 0)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 14, minute: 59)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.sh, at: weekday(tz: shanghai, hour: 15, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.sz, at: weekday(tz: shanghai, hour: 21, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.sz, at: saturday(tz: shanghai, hour: 12, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.sh, at: sunday(tz: shanghai, hour: 12, minute: 0)))
+
+    // Hong Kong: before 09:30, after 16:00, and weekends — never regular hours or 12:00-13:00 lunch.
+    #expect(MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 9, minute: 29)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 9, minute: 30)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 12, minute: 0)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 12, minute: 30)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 15, minute: 59)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 16, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.hk, at: saturday(tz: hongKong, hour: 12, minute: 0)))
+
+    // Non-CN/HK markets are never in this window.
+    for market in [SymbolID.Market.us, .qh, .metal, .crypto] {
+        #expect(!MarketSession.isPreOpenOrAfterClose(market, at: saturday(tz: shanghai, hour: 12, minute: 0)))
+        #expect(!MarketSession.isPreOpenOrAfterClose(market, at: weekday(tz: shanghai, hour: 8, minute: 30)))
+    }
+}
+
 @Test func usSessionIncludesNasdaqPreAndAfterHours() {
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 4, minute: 0)))
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 9, minute: 29)))

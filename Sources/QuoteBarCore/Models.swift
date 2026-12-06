@@ -145,8 +145,20 @@ public struct Quote: Equatable, Sendable {
     public var changePercent: Double
     public var source: QuoteSource
     public var darkPool: DarkPoolInfo?
+    public var previousClose: Double?
+    public var quoteDay: String?
 
-    public init(symbol: SymbolID, name: String, last: Double, change: Double, changePercent: Double, source: QuoteSource, darkPool: DarkPoolInfo? = nil) {
+    public init(
+        symbol: SymbolID,
+        name: String,
+        last: Double,
+        change: Double,
+        changePercent: Double,
+        source: QuoteSource,
+        darkPool: DarkPoolInfo? = nil,
+        previousClose: Double? = nil,
+        quoteDay: String? = nil
+    ) {
         self.symbol = symbol
         self.name = name
         self.last = last
@@ -154,6 +166,8 @@ public struct Quote: Equatable, Sendable {
         self.changePercent = changePercent
         self.source = source
         self.darkPool = darkPool
+        self.previousClose = previousClose
+        self.quoteDay = quoteDay
     }
 
     public var shortDisplayName: String {

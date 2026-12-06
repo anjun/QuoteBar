@@ -113,13 +113,17 @@ public enum SinaQuoteParser {
         let code = String(key.dropFirst(2))
         let change = last - prev
         let percent = prev == 0 ? 0 : change / prev * 100
+        let previousClose = (prev.isFinite && prev > 0) ? prev : nil
+        let quoteDay = fields.count > 30 ? TextDecode.localDay(fields[30]) : nil
         return Quote(
             symbol: SymbolID.classify(market: market, code: code),
             name: fields[0],
             last: last,
             change: change,
             changePercent: percent,
-            source: .sina
+            source: .sina,
+            previousClose: previousClose,
+            quoteDay: quoteDay
         )
     }
 
@@ -129,13 +133,17 @@ public enum SinaQuoteParser {
               let change = TextDecode.double(fields[7]),
               let percent = TextDecode.double(fields[8]) else { return nil }
         let code = String(key.dropFirst("rt_hk".count))
+        let previousClose = TextDecode.double(fields[3]).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let quoteDay = fields.count > 17 ? TextDecode.localDay(fields[17]) : nil
         return Quote(
             symbol: SymbolID.classify(market: .hk, code: code),
             name: fields.count > 1 ? fields[1] : code,
             last: last,
             change: change,
             changePercent: percent,
-            source: .sina
+            source: .sina,
+            previousClose: previousClose,
+            quoteDay: quoteDay
         )
     }
 

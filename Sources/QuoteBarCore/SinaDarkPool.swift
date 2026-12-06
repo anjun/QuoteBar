@@ -1,5 +1,61 @@
 import Foundation
 
+public struct DarkPoolRelativeChange: Equatable, Sendable {
+    public var previousCloseLocal: Double
+    public var localCurrency: String
+    public var previousCloseUSD: Double
+    public var changeUSD: Double
+    public var changePercent: Double
+    public var fxRate: Double
+
+    public init(
+        previousCloseLocal: Double,
+        localCurrency: String,
+        previousCloseUSD: Double,
+        changeUSD: Double,
+        changePercent: Double,
+        fxRate: Double
+    ) {
+        self.previousCloseLocal = previousCloseLocal
+        self.localCurrency = localCurrency
+        self.previousCloseUSD = previousCloseUSD
+        self.changeUSD = changeUSD
+        self.changePercent = changePercent
+        self.fxRate = fxRate
+    }
+
+    public var summary: String {
+        let pct = Self.formatPercent(changePercent)
+        let usd = Self.formatSignedUSD(changeUSD)
+        let local = Self.formatPrice(previousCloseLocal)
+        let closeUSD = Self.formatPrice(previousCloseUSD)
+        let fx = String(format: "%.4f", fxRate)
+        return "较上个交易日收盘 \(pct)（\(usd)；收盘价 \(local) \(localCurrency) ≈ $\(closeUSD)，汇率 \(fx)）"
+    }
+
+    private static func formatPrice(_ value: Double) -> String {
+        let magnitude = abs(value)
+        if magnitude == 0 { return "0.00" }
+        if magnitude >= 1000 { return String(format: "%.2f", value) }
+        if magnitude < 0.01 { return String(format: "%.6f", value) }
+        if magnitude < 10 { return String(format: "%.3f", value) }
+        return String(format: "%.2f", value)
+    }
+
+    private static func formatSignedUSD(_ value: Double) -> String {
+        let normalized = abs(value) < 1e-9 ? 0 : value
+        if normalized > 0 { return "+$" + formatPrice(normalized) }
+        if normalized < 0 { return "-$" + formatPrice(abs(normalized)) }
+        return "$" + formatPrice(0)
+    }
+
+    private static func formatPercent(_ value: Double) -> String {
+        let normalized = abs(value) < 0.005 ? 0 : value
+        let prefix = normalized > 0 ? "+" : ""
+        return prefix + String(format: "%.2f%%", normalized)
+    }
+}
+
 public struct DarkPoolInfo: Equatable, Sendable {
     public var code: String
     public var name: String
@@ -8,9 +64,18 @@ public struct DarkPoolInfo: Equatable, Sendable {
     public var currency: String
     public var provider: String
     public var isUTC0Baseline: Bool
+    public var relativeToPreviousClose: DarkPoolRelativeChange?
 
-    public init(code: String, name: String, volume: Double, quotedAt: Date,
-                currency: String, provider: String, isUTC0Baseline: Bool = false) {
+    public init(
+        code: String,
+        name: String,
+        volume: Double,
+        quotedAt: Date,
+        currency: String,
+        provider: String,
+        isUTC0Baseline: Bool = false,
+        relativeToPreviousClose: DarkPoolRelativeChange? = nil
+    ) {
         self.code = code
         self.name = name
         self.volume = volume
@@ -18,6 +83,7 @@ public struct DarkPoolInfo: Equatable, Sendable {
         self.currency = currency
         self.provider = provider
         self.isUTC0Baseline = isUTC0Baseline
+        self.relativeToPreviousClose = relativeToPreviousClose
     }
 
     var isUSDTFeed: Bool {
@@ -33,7 +99,16 @@ public struct DarkPoolInfo: Equatable, Sendable {
         let volumeText = volume > 0 ? "；成交量 \(Self.formatVolume(volume))" : ""
         let unit = currency.isEmpty ? "" : "；计价币种 \(currency)"
         let basis = isUTC0Baseline ? "涨跌按 UTC+0 自然日（北京时间 08:00）计算" : "涨跌按暗盘自身基准计算"
-        return "\(name)（\(code)）\n\(origin)\(volumeText)\(unit)\n报价时间 \(formatter.string(from: quotedAt))（北京时间）\n\(basis)"
+        var lines = [
+            "\(name)（\(code)）",
+            "\(origin)\(volumeText)\(unit)",
+            "报价时间 \(formatter.string(from: quotedAt))（北京时间）",
+            basis,
+        ]
+        if let relativeToPreviousClose {
+            lines.append(relativeToPreviousClose.summary)
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func formatVolume(_ value: Double) -> String {
@@ -63,7 +138,8 @@ struct SinaDarkPoolSnapshot: Sendable {
     func overlay(_ quote: Quote) -> Quote {
         Quote(symbol: quote.symbol, name: quote.name, last: last,
               change: last - previous, changePercent: (last / previous - 1) * 100,
-              source: source, darkPool: info)
+              source: source, darkPool: info,
+              previousClose: quote.previousClose, quoteDay: quote.quoteDay)
     }
 }
 
@@ -170,14 +246,83 @@ enum SinaDarkPool {
         return rates
     }
 
+    static func localCurrency(for market: SymbolID.Market) -> String? {
+        switch market {
+        case .sh, .sz: return "CNY"
+        case .hk: return "HKD"
+        default: return nil
+        }
+    }
+
+    static func fxRate(for market: SymbolID.Market, fx: SinaFXRates) -> Double? {
+        switch market {
+        case .sh, .sz: return fx.usdcnh
+        case .hk: return fx.usdhkd
+        default: return nil
+        }
+    }
+
+    /// Resolves the most recent completed trading day's local-currency close price.
+    /// On weekday mornings before 09:30, once a provider rolls its quote date to today,
+    /// `previousClose` holds the previous trading day's close even if `last` has reset or matched.
+    static func previousTradingDayClose(for quote: Quote, at date: Date) -> Double? {
+        let market = quote.symbol.market
+        guard [.sh, .sz, .hk].contains(market) else { return nil }
+        let validLast = (quote.last.isFinite && quote.last > 0) ? quote.last : nil
+        let validPrev = quote.previousClose.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        if MarketSession.isWeekdayPreOpen(market, at: date),
+           let quoteDay = quote.quoteDay,
+           quoteDay == MarketSession.localDayString(for: market, at: date) {
+            return validPrev ?? validLast
+        }
+        return validLast ?? validPrev
+    }
+
+    static func relativeToPreviousClose(
+        darkLastUSD: Double,
+        for quote: Quote,
+        fx: SinaFXRates,
+        at date: Date
+    ) -> DarkPoolRelativeChange? {
+        let market = quote.symbol.market
+        guard quote.symbol.kind == .stock,
+              MarketSession.isPreOpenOrAfterClose(market, at: date),
+              darkLastUSD.isFinite, darkLastUSD > 0,
+              let localCurrency = localCurrency(for: market),
+              let localPerUSD = fxRate(for: market, fx: fx), localPerUSD.isFinite, localPerUSD > 0,
+              let previousCloseLocal = previousTradingDayClose(for: quote, at: date) else {
+            return nil
+        }
+        let previousCloseUSD = previousCloseLocal / localPerUSD
+        guard previousCloseUSD.isFinite, previousCloseUSD > 0 else { return nil }
+        let changeUSD = darkLastUSD - previousCloseUSD
+        let changePercent = (darkLastUSD / previousCloseUSD - 1) * 100
+        guard changeUSD.isFinite, changePercent.isFinite else { return nil }
+        return DarkPoolRelativeChange(
+            previousCloseLocal: previousCloseLocal,
+            localCurrency: localCurrency,
+            previousCloseUSD: previousCloseUSD,
+            changeUSD: changeUSD,
+            changePercent: changePercent,
+            fxRate: localPerUSD
+        )
+    }
+
     /// Ensures Sina fallback snapshots are expressed in USD; rejects non-US quotes whose local-currency inflation cannot be unwound.
-    static func normalizeToUSD(_ snapshot: SinaDarkPoolSnapshot, for quote: Quote, fx: SinaFXRates) -> (snapshot: SinaDarkPoolSnapshot, divisor: Double)? {
+    static func normalizeToUSD(
+        _ snapshot: SinaDarkPoolSnapshot,
+        for quote: Quote,
+        fx: SinaFXRates,
+        at date: Date = Date()
+    ) -> (snapshot: SinaDarkPoolSnapshot, divisor: Double)? {
         if quote.symbol.market == .us || snapshot.info.provider.localizedCaseInsensitiveContains("DEX") {
             var copy = snapshot
             copy.info.currency = "USD"
             return (copy, 1.0)
         }
-        guard quote.last > 0, quote.last.isFinite else { return nil }
+        let referenceLocal = previousTradingDayClose(for: quote, at: date)
+            ?? (quote.last > 0 && quote.last.isFinite ? quote.last : nil)
+        guard let referenceLocal, referenceLocal > 0, referenceLocal.isFinite else { return nil }
         let regularRate: Double?
         switch quote.symbol.market {
         case .sh, .sz: regularRate = fx.usdcnh
@@ -185,7 +330,7 @@ enum SinaDarkPool {
         default: regularRate = 1.0
         }
         guard let localPerUSD = regularRate, localPerUSD > 0 else { return nil }
-        let regularUSD = quote.last / localPerUSD
+        let regularUSD = referenceLocal / localPerUSD
         guard regularUSD > 0, regularUSD.isFinite else { return nil }
 
         let candidates = [1.0, fx.usdcnh, fx.usdhkd].compactMap { $0 }.filter { $0 > 0 && $0.isFinite }

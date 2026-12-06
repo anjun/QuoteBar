@@ -20,6 +20,39 @@ public enum MarketSession {
         phase(market, at: date) != .closed
     }
 
+    /// 港股与 A 股「收盘后至次日开盘前」窗口（含盘后、周末、早盘 09:30 前，不含午休与正常交易时段）。
+    public static func isPreOpenOrAfterClose(_ market: SymbolID.Market, at date: Date = Date()) -> Bool {
+        guard [.sh, .sz, .hk].contains(market) else { return false }
+        let zone = timeZone(for: market)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let weekday = calendar.component(.weekday, from: date)
+        if weekday == 1 || weekday == 7 { return true }
+        let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        let closeMinutes = market == .hk ? 16 * 60 : 15 * 60
+        return minutes < 9 * 60 + 30 || minutes >= closeMinutes
+    }
+
+    /// 港股与 A 股交易日早盘开盘前（周一至周五 00:00–09:30 本地时间）。
+    static func isWeekdayPreOpen(_ market: SymbolID.Market, at date: Date = Date()) -> Bool {
+        guard [.sh, .sz, .hk].contains(market) else { return false }
+        let zone = timeZone(for: market)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let weekday = calendar.component(.weekday, from: date)
+        guard weekday != 1, weekday != 7 else { return false }
+        let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        return minutes < 9 * 60 + 30
+    }
+
+    static func localDayString(for market: SymbolID.Market, at date: Date) -> String {
+        let zone = timeZone(for: market)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+    }
+
     public static func phase(_ market: SymbolID.Market, at date: Date = Date()) -> MarketSessionPhase {
         let zone = timeZone(for: market)
         var calendar = Calendar(identifier: .gregorian)
