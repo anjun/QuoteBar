@@ -161,6 +161,23 @@ import Testing
     #expect(regular.first?.changePercent == -9.20)
 }
 
+@Test func sinaUSOvernightUsesExtendedHoursPrintAndNQFuturesMapsToNDX() throws {
+    let body = """
+    var hq_str_gb_nvda="英伟达,138.8100,-7.81,2026-12-07 10:22:56,-11.7600,140.0500,141.1800,136.5100,243.1200,124.2500,345830898,367659043,3345321000000,9.34,14.860000,0.00,2.37,0.00,0.00,24100000000,69,137.7800,-0.74,-1.03,Dec 06 09:22PM EST,Dec 04 04:00PM EST,150.5700,0,1,2026,48066171572.9635,140.0000,133.6800,331141785.7086,137.0200,138.8100,2413095,1796610175";
+    var hq_str_hf_NQ="26939.550,,26919.000,26920.750,27120.000,26621.500,10:22:59,26937.750,26923.750,0,1,1,2026-12-07,纳斯达克指数期货,0";
+    """
+    let usOvernight = usDate(year: 2026, month: 12, day: 6, hour: 21, minute: 22)
+    let quotes = SinaQuoteParser.parse(body, at: usOvernight)
+    let nvda = try #require(quotes.first { $0.symbol == .usStock("NVDA") })
+    #expect(nvda.last == 137.78)
+    #expect(nvda.change == -1.03)
+    #expect(nvda.changePercent == -0.74)
+
+    let ndx = try #require(quotes.first { $0.symbol == .usIndex("NDX") })
+    #expect(abs(ndx.last - 26939.55) < 0.001)
+    #expect(abs(ndx.change - (26939.55 - 26937.75)) < 0.001)
+}
+
 @Test func sinaNDXPreMarketMapsQMIIndicator() {
     let body = """
     var hq_str_gb_qmi="纳斯达克100盘前交易指数,29591.7547,-1.35,2026-08-19 15:55:43,-403.6266,29628.7762,29646.6766,29569.7659,30758.2441,23033.9824,0,0,0,0.00,--,0.00,0.00,0.00,0.00,0,0,0.0000,0.00,0.00,,Aug 18 09:29AM EDT,29995.3813,0,1,2026,0,0,0,0,0,0";

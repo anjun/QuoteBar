@@ -128,22 +128,20 @@ var hq_str_fx_susdhkd="16:09:02,7.837600,7.837800,7.831000,68,7.831000,7.837800,
     #expect(usRel.summary.contains("收盘价 $162.85"))
     #expect(!usRel.summary.contains("汇率"))
 
-    // US pre-open overnight (Mon 02:30 EST = 07:30Z) and post-after-hours (Mon 21:00 EST = Tue 02:00Z) are active;
-    // pre-market / regular / after-hours are excluded.
-    let usOvernight = ISO8601DateFormatter().date(from: "2026-11-16T07:30:00Z")!
-    let usPostClose = ISO8601DateFormatter().date(from: "2026-11-17T02:00:00Z")!
+    // US 23/5: daily 20:00-21:00 EST maintenance pause (Mon 20:30 EST = Tue 01:30Z) and Fri 20:00+ / Sun <21:00 are closed;
+    // overnight (Sun 21:00 EST = Mon 02:00Z, Mon 02:30 EST = Mon 07:30Z), pre-market, regular, and after-hours are excluded.
+    let usMaintenancePause = ISO8601DateFormatter().date(from: "2026-11-17T01:30:00Z")!
+    let usFridayPostClose = ISO8601DateFormatter().date(from: "2026-11-14T02:00:00Z")!
+    let usSundayOvernight = ISO8601DateFormatter().date(from: "2026-11-16T02:00:00Z")!
+    let usMondayOvernight = ISO8601DateFormatter().date(from: "2026-11-16T07:30:00Z")!
     let usPreMarket = ISO8601DateFormatter().date(from: "2026-11-16T10:00:00Z")!
     let usAfterHours = ISO8601DateFormatter().date(from: "2026-11-16T22:00:00Z")!
-    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usOvernight) != nil)
-    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usPostClose) != nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usMaintenancePause) != nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usFridayPostClose) != nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usSundayOvernight) == nil)
+    #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usMondayOvernight) == nil)
     #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usPreMarket) == nil)
     #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: nvda, fx: SinaFXRates(), at: usAfterHours) == nil)
-
-    let rolledUS = Quote(symbol: .usStock("NVDA"), name: "英伟达", last: 165.0,
-                         change: 2.15, changePercent: 1.32, source: .tencent,
-                         previousClose: 162.85, quoteDay: "2026-11-16")
-    let rolledUSRel = try #require(SinaDarkPool.relativeToPreviousClose(darkLastUSD: 159.78, for: rolledUS, fx: SinaFXRates(), at: usOvernight))
-    #expect(rolledUSRel.previousCloseLocal == 162.85)
 
     // Weekday pre-open (Monday 2026-11-16 09:26 CST = 01:26Z):
     // 1) Before provider date rollover (still Friday 2026-11-13): last is Friday's close.
@@ -277,10 +275,13 @@ var hq_str_fx_susdhkd="16:09:02,7.837600,7.837800,7.831000,68,7.831000,7.837800,
     #expect(SinaDarkPool.eligible(nvda.symbol, at: weekend))
     #expect(SinaDarkPool.eligible(zhongji.symbol, at: weekend))
     #expect(SinaDarkPool.eligible(zhongjiHK.symbol, at: weekend))
-    for hour in [9, 15, 22] { // New York 04:00, 10:00, 17:00 in November.
+    for hour in [2, 7, 9, 15, 22] { // New York Sun 21:00 (overnight), Mon 02:00 (overnight), 04:00 (pre), 10:00 (regular), 17:00 (after) in November.
         let date = ISO8601DateFormatter().date(from: String(format: "2026-11-16T%02d:00:00Z", hour))!
         #expect(!SinaDarkPool.eligible(nvda.symbol, at: date))
     }
+    // Daily 20:00-21:00 EST maintenance pause (Mon 20:30 EST = Tue 01:30Z) stays eligible for dark pool.
+    let maintenancePause = ISO8601DateFormatter().date(from: "2026-11-17T01:30:00Z")!
+    #expect(SinaDarkPool.eligible(nvda.symbol, at: maintenancePause))
     for symbol in [SymbolID.usETF("SPY"), .usIndex("NDX"), .crypto("BTC"), .metal("AUUSDO")] {
         #expect(!SinaDarkPool.eligible(symbol, at: weekend))
     }
@@ -396,6 +397,33 @@ struct SinaDarkPoolServiceTests {
         #expect(DarkPoolProtocol.state.searchCount == 1)
     }
 
+    @Test func usOvernightOverlaysLiveSinaStockAndNQFuturesWithoutDarkPool() async throws {
+        let service = makeService()
+        defer { service.session.invalidateAndCancel() }
+        let overnightSina = """
+        var hq_str_gb_nvda="英伟达,138.8100,-7.81,2026-12-07 10:22:56,-11.7600,140.0500,141.1800,136.5100,243.1200,124.2500,345830898,367659043,3345321000000,9.34,14.860000,0.00,2.37,0.00,0.00,24100000000,69,137.7800,-0.74,-1.03,Dec 06 09:22PM EST,Dec 04 04:00PM EST,150.5700,0,1,2026,48066171572.9635,140.0000,133.6800,331141785.7086,137.0200,138.8100,2413095,1796610175";
+        var hq_str_hf_NQ="26939.550,,26919.000,26920.750,27120.000,26621.500,10:22:59,26937.750,26923.750,0,1,1,2026-12-07,纳斯达克指数期货,0";
+        """
+        DarkPoolProtocol.state.configure(search: darkSearch, quotes: overnightSina)
+
+        // 2026-12-07 10:22 CST == Sun 2026-12-06 21:22 EST (US overnight).
+        let overnightDate = ISO8601DateFormatter().date(from: "2026-12-07T02:22:00Z")!
+        let result = await service.quotes(for: [nvda.symbol, .usIndex("NDX")], at: overnightDate)
+        let nvdaQuote = try #require(result[nvda.symbol])
+        let ndxQuote = try #require(result[.usIndex("NDX")])
+        #expect(nvdaQuote.name == "英伟达")
+        #expect(nvdaQuote.last == 137.78)
+        #expect(nvdaQuote.change == -1.03)
+        #expect(nvdaQuote.changePercent == -0.74)
+        #expect(nvdaQuote.darkPool == nil)
+        #expect(ndxQuote.name == "纳斯达克100")
+        #expect(abs(ndxQuote.last - 26939.55) < 0.001)
+        #expect(ndxQuote.darkPool == nil)
+        #expect(DarkPoolProtocol.state.searchCount == 0)
+        #expect(DarkPoolProtocol.state.lastQuoteURL?.contains("gb_nvda") == true)
+        #expect(DarkPoolProtocol.state.lastQuoteURL?.contains("hf_NQ") == true)
+    }
+
     @Test func dexFallbackKeepsSinaBaselineWhenKlineFailsAndProbesUsdtForUSTicker() async throws {
         let service = makeService()
         defer { service.session.invalidateAndCancel() }
@@ -498,9 +526,11 @@ private final class DarkPoolProtocol: URLProtocol, @unchecked Sendable {
                 if url.host == "hq.sinajs.cn" { quoteURL = url.absoluteString; return quotes }
                 if url.host == "quotes.sina.cn" { klines += 1; return kline.isEmpty ? "HTTP_FAILURE" : kline }
                 if url.host == "qt.gtimg.cn" {
-                    var fields = Array(repeating: "0", count: 33)
-                    fields[1] = "英伟达"; fields[3] = "162.85"; fields[31] = "-3.34"; fields[32] = "-2.01"
-                    return "v_usNVDA=\"\(fields.joined(separator: "~"))\";"
+                    var nvdaFields = Array(repeating: "0", count: 33)
+                    nvdaFields[1] = "英伟达"; nvdaFields[3] = "162.85"; nvdaFields[31] = "-3.34"; nvdaFields[32] = "-2.01"
+                    var ndxFields = Array(repeating: "0", count: 33)
+                    ndxFields[1] = "纳斯达克100"; ndxFields[3] = "26895.39"; ndxFields[31] = "-715.60"; ndxFields[32] = "-2.59"
+                    return "v_usNVDA=\"\(nvdaFields.joined(separator: "~"))\";\nv_usNDX=\"\(ndxFields.joined(separator: "~"))\";"
                 }
                 return "HTTP_FAILURE"
             }

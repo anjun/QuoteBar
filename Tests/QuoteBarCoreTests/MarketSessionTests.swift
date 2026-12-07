@@ -43,16 +43,20 @@ import Testing
     #expect(MarketSession.isPreOpenOrAfterClose(.hk, at: weekday(tz: hongKong, hour: 16, minute: 0)))
     #expect(MarketSession.isPreOpenOrAfterClose(.hk, at: saturday(tz: hongKong, hour: 12, minute: 0)))
 
-    // US: closed hours only (before 04:00 NY, from 20:00 NY, and weekends — never pre/regular/after-hours).
-    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 0, minute: 0)))
-    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 3, minute: 59)))
+    // US 23/5: closed only during Mon-Thu 20:00-21:00 maintenance pause, Fri 20:00+, Saturday, and Sun <21:00.
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 0, minute: 0)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 3, minute: 59)))
     #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 4, minute: 0)))
     #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 10, minute: 0)))
     #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 17, minute: 0)))
     #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 19, minute: 59)))
     #expect(MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 20, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 20, minute: 59)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: weekday(tz: newYork, hour: 21, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: friday(tz: newYork, hour: 21, minute: 0)))
     #expect(MarketSession.isPreOpenOrAfterClose(.us, at: saturday(tz: newYork, hour: 12, minute: 0)))
-    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: sunday(tz: newYork, hour: 12, minute: 0)))
+    #expect(MarketSession.isPreOpenOrAfterClose(.us, at: sunday(tz: newYork, hour: 20, minute: 59)))
+    #expect(!MarketSession.isPreOpenOrAfterClose(.us, at: sunday(tz: newYork, hour: 21, minute: 0)))
 
     // Non-equity markets are never in this window.
     for market in [SymbolID.Market.qh, .metal, .crypto] {
@@ -61,20 +65,35 @@ import Testing
     }
 }
 
-@Test func usSessionIncludesNasdaqPreAndAfterHours() {
+@Test func usSessionIncludes23By5OvernightPreAndAfterHours() {
+    #expect(MarketSession.isOpen(.us, at: sunday(tz: newYork, hour: 21, minute: 0)))
+    #expect(!MarketSession.isOpen(.us, at: sunday(tz: newYork, hour: 20, minute: 59)))
+    #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 0, minute: 0)))
+    #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 3, minute: 59)))
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 4, minute: 0)))
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 9, minute: 29)))
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 10, minute: 0)))
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 15, minute: 59)))
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 16, minute: 0)))
     #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 19, minute: 59)))
-    #expect(!MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 3, minute: 59)))
     #expect(!MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 20, minute: 0)))
-    #expect(!MarketSession.isOpen(.us, at: weekday(tz: shanghai, hour: 10, minute: 0)))
+    #expect(!MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 20, minute: 59)))
+    #expect(MarketSession.isOpen(.us, at: weekday(tz: newYork, hour: 21, minute: 0)))
+    #expect(MarketSession.isOpen(.us, at: friday(tz: newYork, hour: 3, minute: 30)))
+    #expect(!MarketSession.isOpen(.us, at: friday(tz: newYork, hour: 20, minute: 0)))
+    #expect(!MarketSession.isOpen(.us, at: friday(tz: newYork, hour: 21, minute: 0)))
     #expect(!MarketSession.isOpen(.us, at: saturday(tz: newYork, hour: 10, minute: 0)))
+    // Beijing 10:00 on a summer weekday == New York 22:00 previous evening (US overnight).
+    #expect(MarketSession.isOpen(.us, at: weekday(tz: shanghai, hour: 10, minute: 0)))
+    // Beijing 08:30 on a summer weekday == New York 20:30 previous evening (maintenance pause).
+    #expect(!MarketSession.isOpen(.us, at: weekday(tz: shanghai, hour: 8, minute: 30)))
 }
 
-@Test func usPhaseLabelsPreAndAfterHoursOnly() {
+@Test func usPhaseLabelsOvernightPreAndAfterHoursOnly() {
+    #expect(MarketSession.phase(.us, at: sunday(tz: newYork, hour: 20, minute: 59)) == .closed)
+    #expect(MarketSession.phase(.us, at: sunday(tz: newYork, hour: 21, minute: 0)) == .overnight)
+    #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 0, minute: 0)) == .overnight)
+    #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 3, minute: 59)) == .overnight)
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 4, minute: 0)) == .preMarket)
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 9, minute: 29)) == .preMarket)
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 9, minute: 30)) == .regular)
@@ -82,7 +101,11 @@ import Testing
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 16, minute: 0)) == .afterHours)
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 19, minute: 59)) == .afterHours)
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 20, minute: 0)) == .closed)
+    #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 20, minute: 59)) == .closed)
+    #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 21, minute: 0)) == .overnight)
+    #expect(MarketSession.phase(.us, at: friday(tz: newYork, hour: 21, minute: 0)) == .closed)
     #expect(MarketSession.phase(.us, at: saturday(tz: newYork, hour: 5, minute: 0)) == .closed)
+    #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 22, minute: 0)).label == "夜盘")
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 8, minute: 0)).label == "盘前")
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 12, minute: 0)).label == nil)
     #expect(MarketSession.phase(.us, at: weekday(tz: newYork, hour: 17, minute: 0)).label == "盘后")
@@ -99,6 +122,7 @@ import Testing
         SymbolID.usStock("AAPL"),
     ]
 
+    // Summer weekday 10:00 CST == Mon 22:00 EDT (US overnight is also open).
     let asiaMorning = CarouselSelection.indices(
         from: list,
         at: weekday(tz: shanghai, hour: 10, minute: 0)
@@ -107,13 +131,25 @@ import Testing
         SymbolID.shIndex("000001"),
         SymbolID.szIndex("399001"),
         SymbolID.hkIndex("HSI"),
+        SymbolID.usIndex("NDX"),
     ])
 
-    let hkOnlyAfternoon = CarouselSelection.indices(
+    // Winter weekday 09:40 CST == previous day 20:40 EST (US daily 20:00-21:00 maintenance pause).
+    let asiaMorningDuringUSPause = CarouselSelection.indices(
+        from: list,
+        at: date(tz: shanghai, year: 2026, month: 12, day: 8, hour: 9, minute: 40)
+    )
+    #expect(asiaMorningDuringUSPause == [
+        SymbolID.shIndex("000001"),
+        SymbolID.szIndex("399001"),
+        SymbolID.hkIndex("HSI"),
+    ])
+
+    let hkAfternoonWithUSOvernight = CarouselSelection.indices(
         from: list,
         at: weekday(tz: hongKong, hour: 15, minute: 30)
     )
-    #expect(hkOnlyAfternoon == [SymbolID.hkIndex("HSI")])
+    #expect(hkAfternoonWithUSOvernight == [SymbolID.hkIndex("HSI"), SymbolID.usIndex("NDX")])
 
     let usHours = CarouselSelection.indices(
         from: list,
@@ -128,7 +164,7 @@ import Testing
     #expect(weekend.isEmpty)
 }
 
-@Test func carouselIncludesUSIndicesDuringPreAndAfterHours() {
+@Test func carouselIncludesUSIndicesDuringOvernightPreAndAfterHours() {
     let list = [
         SymbolID.shIndex("000001"),
         SymbolID.hkIndex("HSI"),
@@ -142,7 +178,14 @@ import Testing
     #expect(CarouselSelection.indices(from: list, at: weekday(tz: newYork, hour: 17, minute: 0)) == [
         SymbolID.usIndex("NDX"),
     ])
-    #expect(CarouselSelection.indices(from: list, at: weekday(tz: newYork, hour: 21, minute: 0)).isEmpty)
+    #expect(CarouselSelection.indices(from: list, at: weekday(tz: newYork, hour: 21, minute: 0)) == [
+        SymbolID.usIndex("NDX"),
+    ])
+    #expect(CarouselSelection.indices(from: list, at: sunday(tz: newYork, hour: 21, minute: 0)) == [
+        SymbolID.usIndex("NDX"),
+    ])
+    #expect(CarouselSelection.indices(from: list, at: weekday(tz: newYork, hour: 20, minute: 30)).isEmpty)
+    #expect(CarouselSelection.indices(from: list, at: friday(tz: newYork, hour: 21, minute: 0)).isEmpty)
 }
 
 @Test func carouselAddsOpenMetalsAndCryptoButNotStocksOrFutures() {
@@ -179,6 +222,10 @@ private let newYork = TimeZone(identifier: "America/New_York")!
 
 private func weekday(tz: TimeZone, hour: Int, minute: Int) -> Date {
     date(tz: tz, year: 2026, month: 8, day: 18, hour: hour, minute: minute)
+}
+
+private func friday(tz: TimeZone, hour: Int, minute: Int) -> Date {
+    date(tz: tz, year: 2026, month: 8, day: 21, hour: hour, minute: minute)
 }
 
 private func saturday(tz: TimeZone, hour: Int, minute: Int) -> Date {

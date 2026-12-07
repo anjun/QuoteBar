@@ -53,10 +53,11 @@ public enum ProviderCodes {
     public static func sinaListCode(_ symbol: SymbolID, phase: MarketSessionPhase = .regular) -> String? {
         if symbol.market == .us, symbol.kind == .index {
             switch (symbol.code, phase) {
+            case ("NDX", .overnight): return "hf_NQ"
             case ("NDX", .preMarket): return "gb_qmi"
             case ("NDX", .afterHours): return "gb_qiv"
-            case ("SPX", .preMarket), ("SPX", .afterHours): return "hf_ES"
-            case ("DJI", .preMarket), ("DJI", .afterHours): return "hf_YM"
+            case ("SPX", .overnight), ("SPX", .preMarket), ("SPX", .afterHours): return "hf_ES"
+            case ("DJI", .overnight), ("DJI", .preMarket), ("DJI", .afterHours): return "hf_YM"
             default: return nil
             }
         }

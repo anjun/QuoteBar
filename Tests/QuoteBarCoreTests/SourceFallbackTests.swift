@@ -127,9 +127,12 @@ import Testing
 @Test func sinaListCodeUsesPreMarketIndicatorsForUSIndices() {
     #expect(ProviderCodes.sinaListCode(SymbolID.usStock("SKHY")) == "gb_skhy")
     #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("NDX")) == nil)
+    #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("NDX"), phase: .overnight) == "hf_NQ")
     #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("NDX"), phase: .preMarket) == "gb_qmi")
     #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("NDX"), phase: .afterHours) == "gb_qiv")
+    #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("SPX"), phase: .overnight) == "hf_ES")
     #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("SPX"), phase: .preMarket) == "hf_ES")
+    #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("DJI"), phase: .overnight) == "hf_YM")
     #expect(ProviderCodes.sinaListCode(SymbolID.usIndex("DJI"), phase: .afterHours) == "hf_YM")
 }
 

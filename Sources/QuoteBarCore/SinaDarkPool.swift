@@ -268,9 +268,9 @@ enum SinaDarkPool {
     }
 
     /// Resolves the most recent completed trading day's local-currency close price.
-    /// On weekday mornings before market open (09:30 for CN/HK, 04:00 NY for US),
-    /// once a provider rolls its quote date to today, `previousClose` holds the previous
-    /// trading day's close even if `last` has reset or matched.
+    /// On weekday mornings before market open (09:30 for CN/HK), once a provider rolls
+    /// its quote date to today, `previousClose` holds the previous trading day's close
+    /// even if `last` has reset or matched.
     static func previousTradingDayClose(for quote: Quote, at date: Date) -> Double? {
         let market = quote.symbol.market
         guard [.sh, .sz, .hk, .us].contains(market) else { return nil }

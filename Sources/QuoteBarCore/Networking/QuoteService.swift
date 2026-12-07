@@ -13,7 +13,7 @@ public struct QuoteService: Sendable {
     public func quotes(for symbols: [SymbolID], at date: Date = Date()) async -> [SymbolID: Quote] {
         guard !symbols.isEmpty else { return [:] }
         let usPhase = MarketSession.phase(.us, at: date)
-        let overlayExtended = usPhase == .preMarket || usPhase == .afterHours
+        let overlayExtended = usPhase.isUSExtended
         let cryptoSymbols = symbols.filter { $0.market == .crypto }
         let thsSymbols = symbols.filter { ProviderCodes.tonghuashunTimeCode($0) != nil }
         let hkSymbols = symbols.filter { $0.market == .hk }

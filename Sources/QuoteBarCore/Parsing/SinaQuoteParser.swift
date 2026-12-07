@@ -160,7 +160,7 @@ public enum SinaQuoteParser {
             ? TextDecode.sinaUSMarketDay(timestamp: fields[25], year: fields[29])
             : nil
         let phase = MarketSession.phase(.us, at: date)
-        if (phase == .preMarket || phase == .afterHours),
+        if phase.isUSExtended,
            fields.count > 24,
            let extLast = TextDecode.double(fields[21]), extLast > 0,
            let extPercent = TextDecode.double(fields[22]),

@@ -2,16 +2,22 @@ import Foundation
 
 public enum MarketSessionPhase: Equatable, Sendable {
     case closed
+    case overnight
     case preMarket
     case regular
     case afterHours
 
     public var label: String? {
         switch self {
+        case .overnight: return "夜盘"
         case .preMarket: return "盘前"
         case .afterHours: return "盘后"
         case .regular, .closed: return nil
         }
+    }
+
+    public var isUSExtended: Bool {
+        self == .overnight || self == .preMarket || self == .afterHours
     }
 }
 
@@ -41,21 +47,16 @@ public enum MarketSession {
         }
     }
 
-    /// 交易日早盘开盘前（A/H 为本地 00:00–09:30，美股为纽约时间 00:00–04:00）。
+    /// 交易日早盘开盘前（A 股与港股本地时间 00:00–09:30）。
     static func isWeekdayPreOpen(_ market: SymbolID.Market, at date: Date = Date()) -> Bool {
-        let cutoffMinutes: Int
-        switch market {
-        case .sh, .sz, .hk: cutoffMinutes = 9 * 60 + 30
-        case .us: cutoffMinutes = 4 * 60
-        case .qh, .metal, .crypto: return false
-        }
+        guard [.sh, .sz, .hk].contains(market) else { return false }
         let zone = timeZone(for: market)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let weekday = calendar.component(.weekday, from: date)
         guard weekday != 1, weekday != 7 else { return false }
         let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
-        return minutes < cutoffMinutes
+        return minutes < 9 * 60 + 30
     }
 
     static func localDayString(for market: SymbolID.Market, at date: Date) -> String {
@@ -88,11 +89,7 @@ public enum MarketSession {
             }
             return .closed
         case .us:
-            guard weekday != 1, weekday != 7 else { return .closed }
-            if inRange(minutes, start: 4 * 60, end: 9 * 60 + 30) { return .preMarket }
-            if inRange(minutes, start: 9 * 60 + 30, end: 16 * 60) { return .regular }
-            if inRange(minutes, start: 16 * 60, end: 20 * 60) { return .afterHours }
-            return .closed
+            return usPhase(weekday: weekday, minutes: minutes)
         case .qh:
             return domesticFuturesPhase(weekday: weekday, minutes: minutes)
         case .metal:
@@ -113,6 +110,21 @@ public enum MarketSession {
         case .crypto:
             return TimeZone(identifier: "UTC") ?? .current
         }
+    }
+
+    /// 美股 23/5 交易：纽约时间周日 21:00 至周五 20:00，周一至周四 20:00–21:00 为维护休市。
+    /// 每日时段：夜盘 21:00–04:00、盘前 04:00–09:30、盘中 09:30–16:00、盘后 16:00–20:00。
+    static func usPhase(weekday: Int, minutes: Int) -> MarketSessionPhase {
+        if weekday == 7 { return .closed }
+        if weekday == 1 {
+            return minutes >= 21 * 60 ? .overnight : .closed
+        }
+        if inRange(minutes, start: 0, end: 4 * 60) { return .overnight }
+        if inRange(minutes, start: 4 * 60, end: 9 * 60 + 30) { return .preMarket }
+        if inRange(minutes, start: 9 * 60 + 30, end: 16 * 60) { return .regular }
+        if inRange(minutes, start: 16 * 60, end: 20 * 60) { return .afterHours }
+        if weekday != 6, minutes >= 21 * 60 { return .overnight }
+        return .closed
     }
 
     /// 国内商品：日盘 09:00–11:30 / 13:30–15:15，夜盘 21:00–02:30；周日 21:00 开周。
