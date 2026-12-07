@@ -227,7 +227,7 @@ enum QuoteFormat {
     }
 
     static func relativeCloseLabel(_ relative: DarkPoolRelativeChange) -> String {
-        "较收盘 \(percent(normalizedPercentValue(relative.changePercent)))"
+        "\(relative.inlinePrefix) \(percent(normalizedPercentValue(relative.changePercent)))"
     }
 
     static func menuBarTitle(_ quote: Quote, style: MenuBarTitleStyle = .full) -> String {

@@ -7,6 +7,7 @@ public struct DarkPoolRelativeChange: Equatable, Sendable {
     public var changeUSD: Double
     public var changePercent: Double
     public var fxRate: Double
+    public var referenceSymbol: SymbolID?
 
     public init(
         previousCloseLocal: Double,
@@ -14,7 +15,8 @@ public struct DarkPoolRelativeChange: Equatable, Sendable {
         previousCloseUSD: Double,
         changeUSD: Double,
         changePercent: Double,
-        fxRate: Double
+        fxRate: Double,
+        referenceSymbol: SymbolID? = nil
     ) {
         self.previousCloseLocal = previousCloseLocal
         self.localCurrency = localCurrency
@@ -22,6 +24,11 @@ public struct DarkPoolRelativeChange: Equatable, Sendable {
         self.changeUSD = changeUSD
         self.changePercent = changePercent
         self.fxRate = fxRate
+        self.referenceSymbol = referenceSymbol
+    }
+
+    public var inlinePrefix: String {
+        referenceSymbol?.market == .hk ? "较港股" : "较收盘"
     }
 
     public var summary: String {
@@ -33,6 +40,9 @@ public struct DarkPoolRelativeChange: Equatable, Sendable {
         }
         let local = Self.formatPrice(previousCloseLocal)
         let fx = String(format: "%.4f", fxRate)
+        if let ref = referenceSymbol, ref.market == .hk {
+            return "暗盘锚定港股 \(ref.code)，较港股上个交易日收盘 \(pct)（\(usd)；收盘价 \(local) \(localCurrency) ≈ $\(closeUSD)，汇率 \(fx)）"
+        }
         return "较上个交易日收盘 \(pct)（\(usd)；收盘价 \(local) \(localCurrency) ≈ $\(closeUSD)，汇率 \(fx)）"
     }
 
@@ -127,9 +137,19 @@ struct SinaDarkPoolCandidate: Equatable, Sendable {
     var name: String
 }
 
+struct SinaDarkPoolLookup: Equatable, Sendable {
+    var candidates: [SinaDarkPoolCandidate]
+    var hkCounterpart: SymbolID?
+}
+
 struct SinaFXRates: Equatable, Sendable {
     var usdcnh: Double?
     var usdhkd: Double?
+
+    mutating func merge(_ other: SinaFXRates) {
+        if let usdcnh = other.usdcnh { self.usdcnh = usdcnh }
+        if let usdhkd = other.usdhkd { self.usdhkd = usdhkd }
+    }
 }
 
 struct SinaDarkPoolSnapshot: Sendable {
@@ -180,6 +200,41 @@ enum SinaDarkPool {
                   seen.insert(fields[3]).inserted else { return nil }
             return SinaDarkPoolCandidate(code: "btc_" + fields[3], name: fields[4])
         }
+    }
+
+    /// Finds the HKD H-share counterpart for an A-share stock from a combined Sina `type=71,31` suggest response.
+    /// Offshore dark-pool perpetuals for A+H dual-listed stocks (e.g. 中际旭创, 兆易创新) anchor to the H-share price.
+    static func hkCounterpart(_ body: String, matching quote: Quote) -> SymbolID? {
+        guard quote.symbol.kind == .stock,
+              quote.symbol.market == .sh || quote.symbol.market == .sz,
+              let start = body.firstIndex(of: "\""), let end = body.lastIndex(of: "\""), start < end else {
+            return nil
+        }
+        let cleanQuoteName = normalizeCompanyName(quote.name)
+        guard !cleanQuoteName.isEmpty else { return nil }
+        let payload = TextDecode.unescapeUnicode(String(body[body.index(after: start)..<end]))
+        var exactMatch: SymbolID?
+        var sharesSuffixMatch: SymbolID?
+        for record in payload.split(separator: ";") {
+            let fields = record.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count > 4, fields[1] == "31" else { continue }
+            let code = fields[2].trimmingCharacters(in: .whitespacesAndNewlines)
+            // Keep main HKD 5-digit stock codes; exclude RMB dual-counter (8xxxx) tickers.
+            guard code.count == 5, code.allSatisfy(\.isNumber), !code.hasPrefix("8") else { continue }
+            let rawName = fields[4].trimmingCharacters(in: .whitespacesAndNewlines)
+            let upperRaw = rawName.replacingOccurrences(of: "－", with: "-").uppercased()
+            guard !upperRaw.hasSuffix("-R") else { continue }
+            let hkName = normalizeCompanyName(rawName)
+            guard !hkName.isEmpty else { continue }
+            let symbol = SymbolID.classify(market: .hk, code: code)
+            guard symbol.kind == .stock else { continue }
+            if hkName == cleanQuoteName {
+                exactMatch = exactMatch ?? symbol
+            } else if hkName == cleanQuoteName + "股份" {
+                sharesSuffixMatch = sharesSuffixMatch ?? symbol
+            }
+        }
+        return exactMatch ?? sharesSuffixMatch
     }
 
     static func matches(name: String, code: String = "", quote: Quote, category: String? = nil, last: Double? = nil) -> Bool {
@@ -287,16 +342,19 @@ enum SinaDarkPool {
     static func relativeToPreviousClose(
         darkLastUSD: Double,
         for quote: Quote,
+        referenceQuote: Quote? = nil,
         fx: SinaFXRates,
         at date: Date
     ) -> DarkPoolRelativeChange? {
-        let market = quote.symbol.market
+        let anchor = referenceQuote ?? quote
+        let market = anchor.symbol.market
         guard quote.symbol.kind == .stock,
+              anchor.symbol.kind == .stock,
               MarketSession.isPreOpenOrAfterClose(market, at: date),
               darkLastUSD.isFinite, darkLastUSD > 0,
               let localCurrency = localCurrency(for: market),
               let localPerUSD = fxRate(for: market, fx: fx), localPerUSD.isFinite, localPerUSD > 0,
-              let previousCloseLocal = previousTradingDayClose(for: quote, at: date) else {
+              let previousCloseLocal = previousTradingDayClose(for: anchor, at: date) else {
             return nil
         }
         let previousCloseUSD = previousCloseLocal / localPerUSD
@@ -304,13 +362,15 @@ enum SinaDarkPool {
         let changeUSD = darkLastUSD - previousCloseUSD
         let changePercent = (darkLastUSD / previousCloseUSD - 1) * 100
         guard changeUSD.isFinite, changePercent.isFinite else { return nil }
+        let refSymbol: SymbolID? = anchor.symbol == quote.symbol ? nil : anchor.symbol
         return DarkPoolRelativeChange(
             previousCloseLocal: previousCloseLocal,
             localCurrency: localCurrency,
             previousCloseUSD: previousCloseUSD,
             changeUSD: changeUSD,
             changePercent: changePercent,
-            fxRate: localPerUSD
+            fxRate: localPerUSD,
+            referenceSymbol: refSymbol
         )
     }
 
@@ -318,19 +378,21 @@ enum SinaDarkPool {
     static func normalizeToUSD(
         _ snapshot: SinaDarkPoolSnapshot,
         for quote: Quote,
+        referenceQuote: Quote? = nil,
         fx: SinaFXRates,
         at date: Date = Date()
     ) -> (snapshot: SinaDarkPoolSnapshot, divisor: Double)? {
-        if quote.symbol.market == .us || snapshot.info.provider.localizedCaseInsensitiveContains("DEX") {
+        let anchor = referenceQuote ?? quote
+        if anchor.symbol.market == .us || snapshot.info.provider.localizedCaseInsensitiveContains("DEX") {
             var copy = snapshot
             copy.info.currency = "USD"
             return (copy, 1.0)
         }
-        let referenceLocal = previousTradingDayClose(for: quote, at: date)
-            ?? (quote.last > 0 && quote.last.isFinite ? quote.last : nil)
+        let referenceLocal = previousTradingDayClose(for: anchor, at: date)
+            ?? (anchor.last > 0 && anchor.last.isFinite ? anchor.last : nil)
         guard let referenceLocal, referenceLocal > 0, referenceLocal.isFinite else { return nil }
         let regularRate: Double?
-        switch quote.symbol.market {
+        switch anchor.symbol.market {
         case .sh, .sz: regularRate = fx.usdcnh
         case .hk: regularRate = fx.usdhkd
         default: regularRate = 1.0
@@ -369,12 +431,16 @@ enum SinaDarkPool {
             guard f.count >= 12,
                   (f[9].contains("暗盘") && !f[9].lowercased().contains("ipo"))
                     || isUSUsdtTickerName(code: record.key, name: f[9], provider: provider),
-                  let previous = TextDecode.double(f[3]), previous.isFinite, previous > 0,
+                  let rawPrevious = TextDecode.double(f[3]), rawPrevious.isFinite, rawPrevious > 0,
                   let last = TextDecode.double(f[8]), last.isFinite, last > 0,
                   let volume = TextDecode.double(f[10]), volume.isFinite, volume >= 0,
-                  let date = formatter.date(from: f[11] + " " + f[0]),
-                  (last / previous * 100).isFinite else { continue }
+                  let date = formatter.date(from: f[11] + " " + f[0]) else { continue }
             let isUTC0 = isUSDTFeed(code: record.key, provider: provider)
+            // For *usdt feeds, Sina's f[3] comes from its daily kline (which can use a stale FX rate for
+            // CNY/HKD-inflated dark pools), while f[5] is the live-FX UTC+0 open in the same unit as f[8].
+            let utc0Open = TextDecode.double(f[5]).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+            let previous = (isUTC0 ? utc0Open : nil) ?? rawPrevious
+            guard (last / previous * 100).isFinite else { continue }
             let info = DarkPoolInfo(code: record.key, name: f[9], volume: volume, quotedAt: date,
                                     currency: f.count > 14 ? f[14] : "", provider: provider,
                                     isUTC0Baseline: isUTC0)
@@ -438,7 +504,7 @@ enum SinaDarkPool {
 
 actor SinaDarkPoolCache {
     struct Entry: Sendable {
-        var candidates: [SinaDarkPoolCandidate]
+        var lookup: SinaDarkPoolLookup
         var expiresAt: Date
     }
     struct BaselineEntry: Sendable {
@@ -448,15 +514,15 @@ actor SinaDarkPoolCache {
     private var entries: [String: Entry] = [:]
     private var baselines: [String: BaselineEntry] = [:]
 
-    func get(_ key: String, at date: Date) -> [SinaDarkPoolCandidate]? {
+    func get(_ key: String, at date: Date) -> SinaDarkPoolLookup? {
         guard let entry = entries[key], date < entry.expiresAt else { return nil }
-        return entry.candidates
+        return entry.lookup
     }
 
-    func set(_ candidates: [SinaDarkPoolCandidate], key: String, at date: Date, failed: Bool = false) {
+    func set(_ lookup: SinaDarkPoolLookup, key: String, at date: Date, failed: Bool = false) {
         if entries.count > 500 { entries = entries.filter { $0.value.expiresAt > date } }
-        let lifetime: TimeInterval = failed ? 60 : (candidates.isEmpty ? 3600 : 21600)
-        entries[key] = Entry(candidates: candidates, expiresAt: date.addingTimeInterval(lifetime))
+        let lifetime: TimeInterval = failed ? 60 : (lookup.candidates.isEmpty ? 3600 : 21600)
+        entries[key] = Entry(lookup: lookup, expiresAt: date.addingTimeInterval(lifetime))
     }
 
     func baseline(for key: String, at date: Date) -> BaselineEntry? {

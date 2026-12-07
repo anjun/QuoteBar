@@ -75,10 +75,22 @@ import Testing
         fxRate: 1.0
     )
 
+    let ahAnchored = DarkPoolRelativeChange(
+        previousCloseLocal: 510.0,
+        localCurrency: "HKD",
+        previousCloseUSD: 65.0892,
+        changeUSD: 0.1308,
+        changePercent: 0.201,
+        fxRate: 7.8354,
+        referenceSymbol: .hkStock("03308")
+    )
+
     #expect(QuoteFormat.relativeCloseLabel(positive) == "较收盘 +2.27%")
     #expect(QuoteFormat.relativeCloseLabel(negative) == "较收盘 -1.34%")
     #expect(QuoteFormat.relativeCloseLabel(nearZero) == "较收盘 0.00%")
     #expect(QuoteFormat.relativeCloseLabel(usNegative) == "较收盘 -3.14%")
+    #expect(QuoteFormat.relativeCloseLabel(ahAnchored) == "较港股 +0.20%")
+    #expect(ahAnchored.summary.contains("暗盘锚定港股 03308"))
     #expect(!usNegative.summary.contains("汇率"))
     #expect(QuoteColorSign.of(changePercent: QuoteFormat.normalizedPercentValue(nearZero.changePercent)) == .flat)
 

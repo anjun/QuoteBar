@@ -333,8 +333,11 @@ struct WatchlistPanel: View {
     private func darkPoolRelativeTag(_ relative: DarkPoolRelativeChange) -> some View {
         let displayPercent = QuoteFormat.normalizedPercentValue(relative.changePercent)
         let sign = QuoteColorSign.of(changePercent: displayPercent)
+        let accessibilityPrefix = relative.referenceSymbol?.market == .hk
+            ? "较港股上个交易日收盘"
+            : "较上个交易日收盘"
         return HStack(spacing: 2) {
-            Text("较收盘")
+            Text(relative.inlinePrefix)
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
             Text(QuoteFormat.percent(displayPercent))
@@ -344,7 +347,7 @@ struct WatchlistPanel: View {
         .lineLimit(1)
         .minimumScaleFactor(0.85)
         .help(relative.summary)
-        .accessibilityLabel("较上个交易日收盘 \(QuoteFormat.percent(displayPercent))")
+        .accessibilityLabel("\(accessibilityPrefix) \(QuoteFormat.percent(displayPercent))")
     }
 
     private var footer: some View {

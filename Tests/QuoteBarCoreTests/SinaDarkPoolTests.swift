@@ -72,12 +72,28 @@ var hq_str_fx_susdhkd="16:09:02,7.837600,7.837800,7.831000,68,7.831000,7.837800,
     let rawZhongji = try #require(parsed["btc_btczhongjiusdt"])
     let aShareUSD = try #require(SinaDarkPool.normalizeToUSD(rawZhongji, for: zhongji, fx: fx))
     #expect(abs(aShareUSD.snapshot.last - (498.9235 / 6.6542)) < 0.0001)
-    #expect(abs(aShareUSD.snapshot.previous - (523.6419 / 6.6542)) < 0.0001)
+    #expect(abs(aShareUSD.snapshot.previous - (523.5754 / 6.6542)) < 0.0001)
 
     // H-share 03308 is in HKD (584), while Sina inflated btczhongjiusdt by USD/CNH (~498.9);
     // normalizeToUSD still detects the CNY inflation and unwinds to ~74.98 USD.
     let hShareUSD = try #require(SinaDarkPool.normalizeToUSD(rawZhongji, for: zhongjiHK, fx: fx))
     #expect(abs(hShareUSD.snapshot.last - (498.9235 / 6.6542)) < 0.0001)
+
+    // Even when H/A premium exceeds 10% (above halfway between USD/CNH and USD/HKD),
+    // passing the H-share reference quote keeps normalizeToUSD locked onto USD/CNH.
+    let depressedAShare = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 400.0,
+                                change: -40.0, changePercent: -9.09, source: .tencent)
+    let highPremiumHShare = Quote(symbol: .hkStock("03308"), name: "中际旭创", last: 525.0,
+                                  change: -5.0, changePercent: -0.94, source: .sina)
+    let premiumQuote = """
+    var hq_str_btc_btczhongjiusdt="16:09:02,0,0,474.0,0,446.5,450.0,440.0,445.8,中际旭创（暗盘）,0,2026-11-15,0,0,USD,,0";
+    """
+    let rawPremium = try #require(SinaDarkPool.parse(premiumQuote)["btc_btczhongjiusdt"])
+    let anchoredUSD = try #require(SinaDarkPool.normalizeToUSD(
+        rawPremium, for: depressedAShare, referenceQuote: highPremiumHShare, fx: fx
+    ))
+    #expect(anchoredUSD.divisor == fx.usdcnh)
+    #expect(abs(anchoredUSD.snapshot.last - (445.8 / 6.6542)) < 0.0001)
 
     // HK-only 02513 智谱 is inflated by USD/HKD (~363.9); unwinds by 7.8376 to ~46.43 USD.
     let rawZhipu = try #require(parsed["btc_btczhipuusdt"])
@@ -182,19 +198,54 @@ var hq_str_fx_susdhkd="16:09:02,7.837600,7.837800,7.831000,68,7.831000,7.837800,
     #expect(SinaDarkPool.relativeToPreviousClose(darkLastUSD: darkZhipuUSD, for: zhipuHK, fx: fx, at: hkLunch) == nil)
 }
 
-@Test func darkParserUsesLatestRatherThanSearchReferenceAndKeepsMetadata() throws {
+@Test func darkParserUsesLiveFXUTC0OpenForUsdtFeedsAndKeepsMetadata() throws {
     let parsed = SinaDarkPool.parse(darkQuotes)
     let snapshot = try #require(parsed["btc_btczhongjiusdt"])
     let quote = snapshot.overlay(zhongji)
     #expect(quote.last == 498.9235)
-    #expect(abs(quote.change - (498.9235 - 523.6419)) < 0.000001)
-    #expect(abs(quote.changePercent - (498.9235 / 523.6419 - 1) * 100) < 0.000001)
+    #expect(abs(quote.change - (498.9235 - 523.5754)) < 0.000001)
+    #expect(abs(quote.changePercent - (498.9235 / 523.5754 - 1) * 100) < 0.000001)
     #expect(quote.symbol == zhongji.symbol)
     #expect(quote.name == zhongji.name)
     #expect(quote.darkPool?.volume == 0)
     #expect(quote.darkPool?.currency == "USD")
     #expect(quote.darkPool?.quotedAt == weekend.addingTimeInterval(-58))
     #expect(parsed["btc_btcanthropicba"] == nil)
+
+    // Stale-FX f[3] (466.6765 using ~7.075 FX) must NOT drag down changePercent when f[5] (439.6901) is live-FX UTC+0 open.
+    let staleFXBody = """
+    var hq_str_btc_btczhongjiusdt="16:04:04,0,0,466.6765,0,439.6901,449.6614,425.7035,434.6493,中际旭创（暗盘）,0,2026-12-07,0,0,USD,,0";
+    var hq_str_btc_btccxmtusdt="16:04:04,0,0,42.3885,0,0.0000,40.1233,38.0823,39.0084,长鑫科技（暗盘）,0,2026-12-07,0,0,USD,,0";
+    var hq_str_btc_btcnvda="16:04:04,0,0,160.4013,0,158.0000,164.2955,155.0326,159.4951,NVDA（英伟达暗盘）,115735,2026-12-07,100,0,USD,数据来源OKX DEX,0";
+    """
+    let staleParsed = SinaDarkPool.parse(staleFXBody)
+    let zj = try #require(staleParsed["btc_btczhongjiusdt"])
+    #expect(zj.previous == 439.6901)
+    #expect(abs(zj.overlay(zhongji).changePercent - ((434.6493 / 439.6901 - 1) * 100)) < 0.0001)
+    // Missing/zero f[5] on a *usdt feed falls back cleanly to f[3].
+    #expect(try #require(staleParsed["btc_btccxmtusdt"]).previous == 42.3885)
+    // Non-USDT DEX feeds keep f[3] until aligned by 60-minute kline.
+    #expect(try #require(staleParsed["btc_btcnvda"]).previous == 160.4013)
+}
+
+@Test func hkCounterpartMatchesAHDualListingsAndRejectsNonMatchesAndRMBCounters() {
+    let zhongjiSuggest = """
+    var suggestdata="中际旭创,31,03308,03308,中际旭创,,中际旭创,99,1,ESG,,,;中际旭创（暗盘）,71,btczhongjiusdt,btczhongjiusdt,中际旭创（暗盘）,,中际旭创（暗盘）,99,1,,466.6765,,5";
+    """
+    #expect(SinaDarkPool.hkCounterpart(zhongjiSuggest, matching: zhongji) == .hkStock("03308"))
+    #expect(SinaDarkPool.hkCounterpart(zhongjiSuggest, matching: zhongjiHK) == nil)
+
+    let byd = Quote(symbol: .szStock("002594"), name: "比亚迪", last: 100, change: 0, changePercent: 0, source: .tencent)
+    let bydSuggest = """
+    var suggestdata="比亚迪股份-R,31,81211,81211,比亚迪股份-R,,比亚迪股份-R,99,1,,,;比亚迪电子,31,00285,00285,比亚迪电子,,比亚迪电子,99,1,,,;比亚迪股份,31,01211,01211,比亚迪股份,,比亚迪股份,99,1,,,";
+    """
+    #expect(SinaDarkPool.hkCounterpart(bydSuggest, matching: byd) == .hkStock("01211"))
+
+    let cxmt = Quote(symbol: .shStock("688825"), name: "长鑫科技", last: 39.0, change: -0.3, changePercent: -0.76, source: .tencent)
+    let cxmtSuggest = """
+    var suggestdata="协鑫科技,31,03800,03800,协鑫科技,,协鑫科技,99,1,,,;长鑫科技（暗盘）,71,btccxmtusdt,btccxmtusdt,长鑫科技（暗盘）,,长鑫科技（暗盘）,99,1,,42.3885,,5;亨鑫科技,31,01085,01085,亨鑫科技,,亨鑫科技,99,1,,,";
+    """
+    #expect(SinaDarkPool.hkCounterpart(cxmtSuggest, matching: cxmt) == nil)
 }
 
 @Test func darkPrefersFreshUSDTFeedThenLargestVolumeAndRejectsStalePrices() throws {
@@ -316,7 +367,7 @@ struct SinaDarkPoolServiceTests {
         #expect(aShare.source == .sina)
         #expect(abs(aShare.last - (498.9235 / 6.6542)) < 0.0001)
         #expect(abs(hShare.last - (498.9235 / 6.6542)) < 0.0001)
-        #expect(abs(aShare.change - ((498.9235 - 523.6419) / 6.6542)) < 0.0001)
+        #expect(abs(aShare.change - ((498.9235 - 523.5754) / 6.6542)) < 0.0001)
         #expect(aShare.darkPool?.currency == "USD")
         let aRel = try #require(aShare.darkPool?.relativeToPreviousClose)
         let hRel = try #require(hShare.darkPool?.relativeToPreviousClose)
@@ -325,6 +376,59 @@ struct SinaDarkPoolServiceTests {
         #expect(aShare.darkPool?.detail.contains("较上个交易日收盘") == true)
         #expect(hShare.darkPool?.detail.contains("HKD") == true)
         #expect(!DarkPoolProtocol.state.hosts.contains("www.okx.com"))
+    }
+
+    @Test func ahDualListedAShareAnchorsRelativeCloseToHKCounterpartAndRespectsHKSession() async throws {
+        let service = makeService()
+        defer { service.session.invalidateAndCancel() }
+        let ahSearch = """
+        var suggestdata="中际旭创,31,03308,03308,中际旭创,,中际旭创,99,1,ESG,,,;中际旭创（暗盘）,71,btczhongjiusdt,btczhongjiusdt,中际旭创（暗盘）,,中际旭创（暗盘）,99,1,,466.6765,,5";
+        """
+        let ahQuotes = """
+        var hq_str_btc_btczhongjiusdt="16:04:04,0,0,466.6765,0,439.6901,449.6614,425.7035,434.5884,中际旭创（暗盘）,0,2026-12-07,0,0,USD,,0";
+        var hq_str_fx_susdcnh="16:04:21,6.666700,6.667000,6.665000,78,6.664500,6.670300,6.662500,6.666700,离岸人民币（香港）,0.03,0.0017,0.00117,,6.9957,6.6427,,2026-12-07";
+        var hq_str_fx_susdhkd="16:04:19,7.835400,7.835600,7.834600,28,7.834600,7.835800,7.833000,7.835400,美元兑港元即期汇率,0.01,0.0008,0.0003574,,7.8491,7.7815,,2026-12-07";
+        var hq_str_rt_hk03308="ZJ INNOLIGHT,中际旭创,516.000,526.000,527.500,501.000,510.000,-16.000,-3.042,509.500,510.000,1447488584.4,2813172,46.87,0,1322,473,2026/12/07,16:08:13,100|0,N|Y|Y,510|484.6|535.5,0|||0|0|0, |0,Y";
+        """
+        DarkPoolProtocol.state.configure(search: ahSearch, quotes: ahQuotes)
+
+        let aOnly = Quote(symbol: .szStock("300308"), name: "中际旭创", last: 409.60,
+                          change: -30.40, changePercent: -6.91, source: .tencent,
+                          previousClose: 440.00, quoteDay: "2026-12-07")
+
+        // After both A-share (15:00) and HK (16:00) close: Monday 2026-12-07 16:05 CST = 08:05Z.
+        let afterBothClose = ISO8601DateFormatter().date(from: "2026-12-07T08:05:00Z")!
+        let overlaid = await service.overlayDarkPool(on: [aOnly.symbol: aOnly], at: afterBothClose)
+        let q = try #require(overlaid[aOnly.symbol])
+        #expect(DarkPoolProtocol.state.lastQuoteURL?.contains("rt_hk03308") == true)
+        #expect(abs(q.last - (434.5884 / 6.6667)) < 0.0001)
+        #expect(abs(q.changePercent - ((434.5884 / 439.6901 - 1) * 100)) < 0.001)
+        let rel = try #require(q.darkPool?.relativeToPreviousClose)
+        #expect(rel.referenceSymbol == .hkStock("03308"))
+        #expect(rel.inlinePrefix == "较港股")
+        #expect(rel.localCurrency == "HKD")
+        #expect(rel.previousCloseLocal == 510.0)
+        #expect(abs(rel.changePercent - (((434.5884 / 6.6667) / (510.0 / 7.8354) - 1) * 100)) < 0.001)
+        #expect(rel.summary.contains("暗盘锚定港股 03308"))
+
+        // Between 15:00 and 16:00 CST (Monday 2026-12-07 15:30 CST = 07:30Z): A-share closed, HK still open -> no relative close tag yet.
+        let hkStillOpen = ISO8601DateFormatter().date(from: "2026-12-07T07:30:00Z")!
+        DarkPoolProtocol.state.updateQuotes(ahQuotes.replacingOccurrences(of: "16:04:04", with: "15:29:00"))
+        let midAfternoon = await service.overlayDarkPool(on: [aOnly.symbol: aOnly], at: hkStillOpen)
+        let midQ = try #require(midAfternoon[aOnly.symbol])
+        #expect(midQ.darkPool != nil)
+        #expect(midQ.darkPool?.relativeToPreviousClose == nil)
+
+        // If HK quote is missing from the Sina response, never fall back to A-share cross-market spread.
+        let missingHK = ahQuotes
+            .split(separator: "\n")
+            .filter { !$0.contains("rt_hk03308") }
+            .joined(separator: "\n")
+        DarkPoolProtocol.state.updateQuotes(missingHK)
+        let withoutHK = await service.overlayDarkPool(on: [aOnly.symbol: aOnly], at: afterBothClose)
+        let withoutHKQ = try #require(withoutHK[aOnly.symbol])
+        #expect(withoutHKQ.darkPool != nil)
+        #expect(withoutHKQ.darkPool?.relativeToPreviousClose == nil)
     }
 
     @Test func lunchBreakDarkPoolKeepsUTC0OverlayWithoutRelativePreviousClose() async throws {

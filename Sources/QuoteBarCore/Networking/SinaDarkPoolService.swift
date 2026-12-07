@@ -6,40 +6,57 @@ extension QuoteService {
         guard !targets.isEmpty else { return regular }
 
         var result = regular
-        let sinaCandidatesBySymbol = await fetchSinaCandidates(for: targets, at: date)
+        let lookups = await fetchSinaLookups(for: targets, at: date)
 
-        let codes = Set(targets.flatMap { (sinaCandidatesBySymbol[$0.symbol] ?? []).map(\.code) }).sorted()
+        let codes = Set(targets.flatMap { (lookups[$0.symbol]?.candidates ?? []).map(\.code) }).sorted()
         guard !codes.isEmpty else { return result }
 
+        var hkQuotes = regular.filter { $0.key.market == .hk }
+        let missingHKCodes = Array(Set(targets.compactMap { quote -> String? in
+            guard let lookup = lookups[quote.symbol], !lookup.candidates.isEmpty,
+                  let hkSymbol = lookup.hkCounterpart, hkQuotes[hkSymbol] == nil else { return nil }
+            return ProviderCodes.sinaListCode(hkSymbol, phase: .regular)
+        })).sorted()
+
         let needsFX = targets.contains { $0.symbol.market != .us }
+        var requestCodes = codes
+        if needsFX {
+            requestCodes.append(contentsOf: ["fx_susdcnh", "fx_susdhkd"])
+        }
+        requestCodes.append(contentsOf: missingHKCodes)
+
         var snapshots: [String: SinaDarkPoolSnapshot] = [:]
         var fxRates = SinaFXRates()
-        let batchSize = needsFX ? 48 : 50
-        for offset in stride(from: 0, to: codes.count, by: batchSize) {
-            var batch = Array(codes[offset..<min(offset + batchSize, codes.count)])
-            if offset == 0 && needsFX {
-                batch.append(contentsOf: ["fx_susdcnh", "fx_susdhkd"])
-            }
+        for offset in stride(from: 0, to: requestCodes.count, by: 50) {
+            let batch = Array(requestCodes[offset..<min(offset + 50, requestCodes.count)])
             do {
                 let url = try url("https://hq.sinajs.cn/list=\(batch.joined(separator: ","))")
                 let data = try await get(url, headers: ["Referer": "https://finance.sina.com.cn/"])
                 guard let body = TextDecode.string(from: data, preferringGBK: true) else { continue }
                 snapshots.merge(SinaDarkPool.parse(body)) { _, new in new }
-                if offset == 0 && needsFX {
-                    fxRates = SinaDarkPool.parseFXRates(body)
+                if needsFX {
+                    fxRates.merge(SinaDarkPool.parseFXRates(body))
+                }
+                if !missingHKCodes.isEmpty {
+                    for parsed in SinaQuoteParser.parse(body, at: date) where parsed.symbol.market == .hk {
+                        hkQuotes[parsed.symbol] = parsed
+                    }
                 }
             } catch { continue }
         }
 
-        var selected: [(quote: Quote, snapshot: SinaDarkPoolSnapshot, divisor: Double)] = []
+        var selected: [(quote: Quote, snapshot: SinaDarkPoolSnapshot, divisor: Double, hkCounterpart: SymbolID?, anchorQuote: Quote?)] = []
         for quote in targets {
-            let available: [(SinaDarkPoolSnapshot, Double)] = (sinaCandidatesBySymbol[quote.symbol] ?? [])
+            let lookup = lookups[quote.symbol]
+            let hkCounterpart = lookup?.hkCounterpart
+            let anchorQuote = hkCounterpart.flatMap { hkQuotes[$0] }
+            let available: [(SinaDarkPoolSnapshot, Double)] = (lookup?.candidates ?? [])
                 .compactMap { snapshots[$0.code] }
                 .filter { SinaDarkPool.matches(name: $0.info.name, code: $0.info.code, quote: quote, last: $0.last) }
-                .compactMap { SinaDarkPool.normalizeToUSD($0, for: quote, fx: fxRates, at: date) }
+                .compactMap { SinaDarkPool.normalizeToUSD($0, for: quote, referenceQuote: anchorQuote, fx: fxRates, at: date) }
             if let bestSnapshot = SinaDarkPool.best(available.map(\.0), at: date),
                let matched = available.first(where: { $0.0.info.code == bestSnapshot.info.code }) {
-                selected.append((quote, matched.0, matched.1))
+                selected.append((quote, matched.0, matched.1, hkCounterpart, anchorQuote))
             }
         }
 
@@ -63,39 +80,55 @@ extension QuoteService {
                 best.previous = baseline / entry.divisor
                 best.info.isUTC0Baseline = true
             }
-            best.info.relativeToPreviousClose = SinaDarkPool.relativeToPreviousClose(
-                darkLastUSD: best.last,
-                for: entry.quote,
-                fx: fxRates,
-                at: date
-            )
+            if entry.hkCounterpart != nil {
+                // For A+H dual-listed stocks, the offshore dark pool anchors to the H-share;
+                // never fall back to comparing against the A-share close if the HK quote failed to load.
+                if let anchorQuote = entry.anchorQuote {
+                    best.info.relativeToPreviousClose = SinaDarkPool.relativeToPreviousClose(
+                        darkLastUSD: best.last,
+                        for: entry.quote,
+                        referenceQuote: anchorQuote,
+                        fx: fxRates,
+                        at: date
+                    )
+                }
+            } else {
+                best.info.relativeToPreviousClose = SinaDarkPool.relativeToPreviousClose(
+                    darkLastUSD: best.last,
+                    for: entry.quote,
+                    fx: fxRates,
+                    at: date
+                )
+            }
             result[entry.quote.symbol] = best.overlay(entry.quote)
         }
         return result
     }
 
-    private func fetchSinaCandidates(for targets: [Quote], at date: Date) async -> [SymbolID: [SinaDarkPoolCandidate]] {
-        var candidates: [SymbolID: [SinaDarkPoolCandidate]] = [:]
+    private func fetchSinaLookups(for targets: [Quote], at date: Date) async -> [SymbolID: SinaDarkPoolLookup] {
+        var lookups: [SymbolID: SinaDarkPoolLookup] = [:]
         for offset in stride(from: 0, to: targets.count, by: 4) {
             let batch = Array(targets[offset..<min(offset + 4, targets.count)])
-            await withTaskGroup(of: (SymbolID, [SinaDarkPoolCandidate]).self) { group in
+            await withTaskGroup(of: (SymbolID, SinaDarkPoolLookup).self) { group in
                 for quote in batch {
-                    group.addTask { (quote.symbol, await darkPoolCandidates(for: quote, at: date)) }
+                    group.addTask { (quote.symbol, await darkPoolLookup(for: quote, at: date)) }
                 }
-                for await (symbol, found) in group { candidates[symbol] = found }
+                for await (symbol, found) in group { lookups[symbol] = found }
             }
         }
-        return candidates
+        return lookups
     }
 
-    func darkPoolCandidates(for quote: Quote, at date: Date) async -> [SinaDarkPoolCandidate] {
+    func darkPoolLookup(for quote: Quote, at date: Date) async -> SinaDarkPoolLookup {
         let key = "\(quote.symbol.market.rawValue):\(quote.symbol.code):\(quote.name)"
         if let cached = await darkPoolCache.get(key, at: date) { return cached }
         do {
             // US ticker searches find wrappers even when Tencent and Sina use different names.
+            // A-share queries also include type 31 (HK) to detect A+H dual-listed counterparts in the same request.
             let query = quote.symbol.market == .us ? quote.symbol.code : quote.name
+            let type = (quote.symbol.market == .sh || quote.symbol.market == .sz) ? "71,31" : "71"
             let url = try urlWithQuery("https://suggest3.sinajs.cn/suggest/", query: [
-                "type": "71", "key": query, "name": "suggestdata",
+                "type": type, "key": query, "name": "suggestdata",
             ])
             let data = try await get(url, headers: ["Referer": "https://finance.sina.com.cn/"])
             guard let body = TextDecode.string(from: data, preferringGBK: true),
@@ -106,11 +139,14 @@ extension QuoteService {
                !found.contains(where: { $0.code.caseInsensitiveCompare(usdtCode) == .orderedSame }) {
                 found.append(SinaDarkPoolCandidate(code: usdtCode, name: quote.name))
             }
-            await darkPoolCache.set(found, key: key, at: date)
-            return found
+            let hkCounterpart = SinaDarkPool.hkCounterpart(body, matching: quote)
+            let lookup = SinaDarkPoolLookup(candidates: found, hkCounterpart: hkCounterpart)
+            await darkPoolCache.set(lookup, key: key, at: date)
+            return lookup
         } catch {
-            await darkPoolCache.set([], key: key, at: date, failed: true)
-            return []
+            let empty = SinaDarkPoolLookup(candidates: [], hkCounterpart: nil)
+            await darkPoolCache.set(empty, key: key, at: date, failed: true)
+            return empty
         }
     }
 
