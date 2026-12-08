@@ -566,6 +566,151 @@ struct SinaDarkPoolServiceTests {
         #expect(DarkPoolProtocol.state.searchCount == 1)
     }
 
+    @Test func hkDarkPoolStripsSuffixSupportsOKXDexAndBlocksNonOneToOneADR() async throws {
+        // 1) Lookup queries strip HK board suffixes (-W/-SW/-WP/-S/fullwidth/inline) while keeping US ticker.
+        let minimax = Quote(symbol: .hkStock("00100"), name: "MINIMAX-W", last: 170.3,
+                            change: -3.5, changePercent: -2.01, source: .sina,
+                            previousClose: 173.8, quoteDay: "2026-12-08")
+        let minimaxWP = Quote(symbol: .hkStock("00100"), name: "MINIMAX-WP", last: 170.3,
+                              change: -3.5, changePercent: -2.01, source: .sina)
+        let babaHK = Quote(symbol: .hkStock("09988"), name: "阿里巴巴－Ｗ", last: 85.8,
+                           change: 1.25, changePercent: 1.48, source: .sina)
+        let nioHK = Quote(symbol: .hkStock("09866"), name: "蔚来－ＳＷ", last: 18.61,
+                          change: -0.5, changePercent: -2.62, source: .sina)
+        let biliInline = Quote(symbol: .hkStock("09626"), name: "哔哩哔哩w", last: 94.8,
+                               change: 2.4, changePercent: 2.60, source: .sina)
+        let tripHK = Quote(symbol: .hkStock("09961"), name: "携程集团－Ｓ", last: 325.8,
+                           change: -0.2, changePercent: -0.06, source: .sina)
+        #expect(SinaDarkPool.lookupQuery(for: minimax) == "MINIMAX")
+        #expect(SinaDarkPool.lookupQuery(for: minimaxWP) == "MINIMAX")
+        #expect(SinaDarkPool.lookupQuery(for: babaHK) == "阿里巴巴")
+        #expect(SinaDarkPool.lookupQuery(for: nioHK) == "蔚来")
+        #expect(SinaDarkPool.lookupQuery(for: biliInline) == "哔哩哔哩")
+        #expect(SinaDarkPool.lookupQuery(for: tripHK) == "携程集团")
+        #expect(SinaDarkPool.lookupQuery(for: nvda) == "NVDA")
+
+        // 2) Unlisted English HK stocks dynamically match category=5 DEX contracts and reject category=1 crypto.
+        let deepseek = Quote(symbol: .hkStock("09998"), name: "DEEPSEEK-W", last: 196.0,
+                             change: 0, changePercent: 0, source: .sina)
+        let dynamicSuggest = """
+        var suggestdata="BTCDEEPSEEKB,71,btcdeepseekb,btcdeepseekb,DEEPSEEKB,,DEEPSEEKB,99,1,,25.10,,5;BTCDEEPSEEKX,71,btcdeepseekx,btcdeepseekx,DEEPSEEKx,,DEEPSEEKx,99,1,,25.20,,5;BTCFAKE,71,btcdeepseekb,btcdeepseekb,DEEPSEEKB,,DEEPSEEKB,99,1,,25.10,,1";
+        """
+        #expect(SinaDarkPool.candidates(dynamicSuggest, matching: deepseek).map(\.code) == [
+            "btc_btcdeepseekb", "btc_btcdeepseekx",
+        ])
+        let cryptoOnlySuggest = """
+        var suggestdata="BTCDEEPSEEKB,71,btcdeepseekb,btcdeepseekb,DEEPSEEKB,,DEEPSEEKB,99,1,,25.10,,1";
+        """
+        #expect(SinaDarkPool.candidates(cryptoOnlySuggest, matching: deepseek).isEmpty)
+
+        // US label-less category=5 DEX contracts match, while single-letter US tickers do not collide.
+        let meta = Quote(symbol: .usStock("META"), name: "Meta", last: 655.0,
+                         change: 0, changePercent: 0, source: .tencent)
+        let metaSuggest = """
+        var suggestdata="BTCMETAB,71,btcmetab,btcmetab,METAB,,METAB,99,1,,653.48,,5;BTCMETAx,71,btcmetax,btcmetax,METAx,,METAx,99,1,,652.33,,5";
+        """
+        #expect(SinaDarkPool.candidates(metaSuggest, matching: meta).map(\.code) == [
+            "btc_btcmetab", "btc_btcmetax",
+        ])
+        let agilent = Quote(symbol: .usStock("A"), name: "Agilent", last: 130.0,
+                            change: 0, changePercent: 0, source: .tencent)
+        #expect(!SinaDarkPool.matches(name: "AB", code: "btc_btcab", quote: agilent, category: "5"))
+
+        // 3) parse() accepts OKX DEX USD ticker names without "暗盘" and rejects non-DEX crypto/IPO.
+        let hkDexQuotes = """
+        var hq_str_btc_btcminimaxb="16:05:00,0,0,22.1400,0,22.1400,23.1100,20.5800,21.9000,MINIMAXB,139.0000,2026-12-08,3017.8230,0,USD,数据来源OKX DEX,0";
+        var hq_str_btc_btcminimaxx="16:05:00,0,0,22.3485,0,22.3485,23.1042,20.6474,21.9403,MINIMAXx,0.0000,2026-12-08,0,0,USD,数据来源OKX DEX,0";
+        var hq_str_btc_btctencentb="16:05:00,0,0,43.9700,0,43.9700,45.1200,43.4052,44.6900,TENCENTB,196.0000,2026-12-08,8677.1532,0,USD,数据来源OKX DEX,0";
+        var hq_str_btc_btcntesx="16:05:00,0,0,105.0352,0,105.0352,108.0000,102.0000,105.2560,NTESx（网易暗盘）,10.0000,2026-12-08,1052.56,0,USD,数据来源OKX DEX,0";
+        var hq_str_btc_btcbaba="16:05:00,0,0,87.1526,0,87.1526,88.0910,85.6044,87.5187,BABA（阿里巴巴暗盘）,112.0000,2026-12-08,9777.65,0,USD,数据来源OKX DEX,0";
+        var hq_str_btc_btclion="16:05:00,0,0,11.4884,0,11.4884,11.6000,11.3000,11.5000,LIon（理想汽车暗盘）,50.0000,2026-12-08,575.00,0,USD,数据来源OKX DEX,0";
+        var hq_str_btc_btcdoge="16:05:00,0,0,0.1800,0,0.1800,0.1900,0.1700,0.1850,DOGE,99999,2026-12-08,18500,0,USD,,0";
+        var hq_str_fx_susdcnh="16:05:00,6.670000,6.670200,6.669000,10,6.669000,6.671000,6.668000,6.670000,离岸人民币（香港）,0.01,0.0007,0.0001,,6.99,6.64,,2026-12-08";
+        var hq_str_fx_susdhkd="16:05:00,7.832000,7.832200,7.831000,10,7.831000,7.833000,7.830000,7.832000,美元兑港元即期汇率,0.01,0.0008,0.0001,,7.85,7.78,,2026-12-08";
+        """
+        let parsed = SinaDarkPool.parse(hkDexQuotes)
+        let fx = SinaDarkPool.parseFXRates(hkDexQuotes)
+        #expect(parsed["btc_btcminimaxb"] != nil)
+        #expect(parsed["btc_btcminimaxx"] != nil)
+        #expect(parsed["btc_btctencentb"] != nil)
+        #expect(parsed["btc_btcdoge"] == nil)
+
+        // 4) normalizeToUSD enforces 1:1 USD parity for non-US DEX and blocks 2:1 / 5:1 / 8:1 ADRs and missing FX.
+        let tencentHK = Quote(symbol: .hkStock("00700"), name: "腾讯控股", last: 350.0,
+                              change: 10.8, changePercent: 3.18, source: .sina,
+                              previousClose: 339.2, quoteDay: "2026-12-08")
+        let ntesHK = Quote(symbol: .hkStock("09999"), name: "网易", last: 165.9,
+                           change: 4.1, changePercent: 2.53, source: .sina,
+                           previousClose: 161.8, quoteDay: "2026-12-08")
+        let liHK = Quote(symbol: .hkStock("02015"), name: "理想汽车－Ｗ", last: 43.18,
+                         change: 0.68, changePercent: 1.60, source: .sina,
+                         previousClose: 42.5, quoteDay: "2026-12-08")
+        let closedHK = ISO8601DateFormatter().date(from: "2026-12-08T08:10:00Z")! // Tue 16:10 HKT
+        let minimaxSnap = try #require(parsed["btc_btcminimaxb"])
+        let ntesSnap = try #require(parsed["btc_btcntesx"])
+        let babaSnap = try #require(parsed["btc_btcbaba"])
+        let liSnap = try #require(parsed["btc_btclion"])
+        #expect(SinaDarkPool.normalizeToUSD(minimaxSnap, for: minimax, fx: fx, at: closedHK)?.divisor == 1.0)
+        #expect(SinaDarkPool.normalizeToUSD(minimaxSnap, for: minimax, fx: SinaFXRates(), at: closedHK) == nil)
+        #expect(SinaDarkPool.normalizeToUSD(ntesSnap, for: ntesHK, fx: fx, at: closedHK) == nil)
+        #expect(SinaDarkPool.normalizeToUSD(babaSnap, for: babaHK, fx: fx, at: closedHK) == nil)
+        #expect(SinaDarkPool.normalizeToUSD(liSnap, for: liHK, fx: fx, at: closedHK) == nil)
+
+        // 5) End-to-end QuoteService overlay: MINIMAX-W strips -W, 00700 uses known HK table, ADRs stay regular.
+        let service = makeService()
+        defer { service.session.invalidateAndCancel() }
+        DarkPoolProtocol.state.configure(
+            search: "",
+            quotes: hkDexQuotes,
+            searchByKey: [
+                "MINIMAX": #"var suggestdata="BTCMINIMAXB,71,btcminimaxb,btcminimaxb,MINIMAXB,,MINIMAXB,99,1,,22.14,,5;BTCMINIMAXx,71,btcminimaxx,btcminimaxx,MINIMAXx,,MINIMAXx,99,1,,22.3485,,5";"#,
+                "腾讯控股": #"var suggestdata="";"#,
+                "网易": #"var suggestdata="NTESx（网易暗盘）,71,btcntesx,btcntesx,NTESx（网易暗盘）,,NTESx（网易暗盘）,99,1,,105.0352,,5";"#,
+                "理想汽车": #"var suggestdata="LIon（理想汽车暗盘）,71,btclion,btclion,LIon（理想汽车暗盘）,,LIon（理想汽车暗盘）,99,1,,11.4884,,5";"#,
+            ],
+            klineBySymbol: [
+                "btcminimaxb": #"{"result":{"data":[{"d":"2026-12-08 08:00:00","c":"21.7900"},{"d":"2026-12-08 16:00:00","c":"21.9000"}]}}"#,
+                "btctencentb": #"{"result":{"data":[{"d":"2026-12-08 08:00:00","c":"43.6300"},{"d":"2026-12-08 16:00:00","c":"44.6900"}]}}"#,
+            ]
+        )
+
+        let overlaid = await service.overlayDarkPool(
+            on: [
+                minimax.symbol: minimax,
+                tencentHK.symbol: tencentHK,
+                ntesHK.symbol: ntesHK,
+                liHK.symbol: liHK,
+            ],
+            at: closedHK
+        )
+        #expect(DarkPoolProtocol.state.searchKeys.contains("MINIMAX"))
+        #expect(!DarkPoolProtocol.state.searchKeys.contains("MINIMAX-W"))
+        #expect(DarkPoolProtocol.state.searchKeys.contains("理想汽车"))
+
+        let minimaxOut = try #require(overlaid[minimax.symbol])
+        #expect(minimaxOut.darkPool?.code == "btc_btcminimaxb")
+        #expect(minimaxOut.darkPool?.isUTC0Baseline == true)
+        #expect(abs(minimaxOut.changePercent - ((21.9 / 21.79 - 1) * 100)) < 0.001)
+        let minimaxRel = try #require(minimaxOut.darkPool?.relativeToPreviousClose)
+        #expect(minimaxRel.localCurrency == "HKD")
+        #expect(abs(minimaxRel.changePercent - ((21.9 / (170.3 / 7.832) - 1) * 100)) < 0.001)
+
+        let tencentOut = try #require(overlaid[tencentHK.symbol])
+        #expect(tencentOut.darkPool?.code == "btc_btctencentb")
+        #expect(tencentOut.darkPool?.isUTC0Baseline == true)
+        #expect(abs(tencentOut.changePercent - ((44.69 / 43.63 - 1) * 100)) < 0.001)
+
+        #expect(overlaid[ntesHK.symbol] == ntesHK)
+        #expect(overlaid[liHK.symbol] == liHK)
+
+        // 6) Even when Sina suggest fails, verified HK dark-pool codes still fall back cleanly.
+        let fallbackService = makeService()
+        defer { fallbackService.session.invalidateAndCancel() }
+        DarkPoolProtocol.state.configure(search: "HTTP_FAILURE", quotes: hkDexQuotes)
+        let fallbackOut = await fallbackService.overlayDarkPool(on: [minimax.symbol: minimax], at: closedHK)
+        #expect(fallbackOut[minimax.symbol]?.darkPool?.code == "btc_btcminimaxb")
+    }
+
     private func makeService() -> QuoteService {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [DarkPoolProtocol.self]
@@ -597,28 +742,37 @@ private final class DarkPoolProtocol: URLProtocol, @unchecked Sendable {
     final class State: @unchecked Sendable {
         private let lock = NSLock()
         private var search = ""
+        private var searchByKey: [String: String] = [:]
         private var quotes = ""
         private var kline = ""
+        private var klineBySymbol: [String: String] = [:]
         private var count = 0
         private var klines = 0
         private var recordedHosts: Set<String> = []
+        private var recordedSearchKeys: [String] = []
         private var quoteURL: String?
         var searchCount: Int { lock.withLock { count } }
         var klineCount: Int { lock.withLock { klines } }
         var hosts: Set<String> { lock.withLock { recordedHosts } }
+        var searchKeys: [String] { lock.withLock { recordedSearchKeys } }
         var lastQuoteURL: String? { lock.withLock { quoteURL } }
         func configure(
             search: String,
             quotes: String,
-            kline: String = ""
+            kline: String = "",
+            searchByKey: [String: String] = [:],
+            klineBySymbol: [String: String] = [:]
         ) {
             lock.withLock {
                 self.search = search
+                self.searchByKey = searchByKey
                 self.quotes = quotes
                 self.kline = kline
+                self.klineBySymbol = klineBySymbol
                 count = 0
                 klines = 0
                 recordedHosts = []
+                recordedSearchKeys = []
                 quoteURL = nil
             }
         }
@@ -626,9 +780,22 @@ private final class DarkPoolProtocol: URLProtocol, @unchecked Sendable {
         func response(for url: URL) -> String {
             lock.withLock {
                 if let host = url.host { recordedHosts.insert(host) }
-                if url.host == "suggest3.sinajs.cn" { count += 1; return search }
+                if url.host == "suggest3.sinajs.cn" {
+                    count += 1
+                    let key = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "key" })?.value ?? ""
+                    recordedSearchKeys.append(key)
+                    if let mapped = searchByKey[key] { return mapped }
+                    return search
+                }
                 if url.host == "hq.sinajs.cn" { quoteURL = url.absoluteString; return quotes }
-                if url.host == "quotes.sina.cn" { klines += 1; return kline.isEmpty ? "HTTP_FAILURE" : kline }
+                if url.host == "quotes.sina.cn" {
+                    klines += 1
+                    let sym = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "symbol" })?.value ?? ""
+                    if let mapped = klineBySymbol[sym] { return mapped }
+                    return kline.isEmpty ? "HTTP_FAILURE" : kline
+                }
                 if url.host == "qt.gtimg.cn" {
                     var nvdaFields = Array(repeating: "0", count: 33)
                     nvdaFields[1] = "英伟达"; nvdaFields[3] = "162.85"; nvdaFields[31] = "-3.34"; nvdaFields[32] = "-2.01"

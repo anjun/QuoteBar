@@ -169,22 +169,151 @@ struct SinaDarkPoolSnapshot: Sendable {
 enum SinaDarkPool {
     // Prefer a regular close to a dark-pool price that has stopped updating.
     static let maximumAge: TimeInterval = 15 * 60
+    private static let hkBoardSuffixes = ["-SWR", "-SW", "-WP", "-WR", "-W", "-S", "-B", "-P", "-R"]
+    private static let nonUSDexRatioMin = 0.5
+    private static let nonUSDexRatioMax = 1.7
+
+    /// Verified 1:1 HK OKX DEX tokenized dark-pool codes in Sina `type=71` (category=5).
+    /// Sina names these contracts with English abbreviations (e.g. MINIMAXB/MINIMAXx, TENCENTB/TCENTx,
+    /// XIAOx, MEITx, KUAIx, ZHIPUB) without Chinese names or "暗盘", so Chinese-name search alone misses them.
+    /// Candidates still go through 1:1 USD parity and 15-minute freshness checks.
+    static let hkKnownDarkPoolCodes: [String: [String]] = [
+        "00001": ["btc_btcckhutx"],
+        "00002": ["btc_btcclphdx"],
+        "00003": ["btc_btchkcgax"],
+        "00004": ["btc_btcwrfhdx"],
+        "00006": ["btc_btcpwahlx"],
+        "00012": ["btc_btchndldx"],
+        "00027": ["btc_btcgentex"],
+        "00066": ["btc_btcmtrcpx"],
+        "00083": ["btc_btcsinox"],
+        "00100": ["btc_btcminimaxb", "btc_btcminimaxx"],
+        "00135": ["btc_btckunlx"],
+        "00144": ["btc_btccmerpx"],
+        "00175": ["btc_btcgeelx"],
+        "00267": ["btc_btcciticx"],
+        "00288": ["btc_btcwhgrox"],
+        "00291": ["btc_btccresbx"],
+        "00293": ["btc_btcctpcax"],
+        "00322": ["btc_btctngyix"],
+        "00386": ["btc_btccpetcx"],
+        "00388": ["btc_btchkexcx"],
+        "00522": ["btc_btcasmptx"],
+        "00688": ["btc_btccovelx"],
+        "00700": ["btc_btctencentb", "btc_btctcentx"],
+        "00836": ["btc_btccrespx"],
+        "00939": ["btc_btccconbx"],
+        "00966": ["btc_btcctinsx"],
+        "01024": ["btc_btckuaix"],
+        "01038": ["btc_btcckinfx"],
+        "01088": ["btc_btccsheex"],
+        "01093": ["btc_btccspcx"],
+        "01109": ["btc_btccreslx"],
+        "01113": ["btc_btcckahx"],
+        "01177": ["btc_btcsnbiox"],
+        "01208": ["btc_btcmmgx"],
+        "01209": ["btc_btccresmx"],
+        "01211": ["btc_btcbydcox"],
+        "01299": ["btc_btcaiagrx"],
+        "01308": ["btc_btcsitcx"],
+        "01378": ["btc_btcchongx"],
+        "01398": ["btc_btcicbcx"],
+        "01519": ["btc_btcjtgexx"],
+        "01658": ["btc_btcpsbocx"],
+        "01810": ["btc_btcxiaox"],
+        "01818": ["btc_btczhaomx"],
+        "01919": ["btc_btccoscx"],
+        "01928": ["btc_btcsndscx"],
+        "01929": ["btc_btcctfjwx"],
+        "01972": ["btc_btcswprpx"],
+        "01997": ["btc_btcwhrfrx"],
+        "02020": ["btc_btcantasx"],
+        "02097": ["btc_btcmixux"],
+        "02259": ["btc_btczjgldx"],
+        "02268": ["btc_btcwxxdcx"],
+        "02269": ["btc_btcwuxibx"],
+        "02313": ["btc_btcszighx"],
+        "02318": ["btc_btcpicox"],
+        "02319": ["btc_btccmendx"],
+        "02328": ["btc_btcpiccx"],
+        "02382": ["btc_btcsuoptx"],
+        "02388": ["btc_btcbochkx"],
+        "02513": ["btc_btczhipub"],
+        "02618": ["btc_btcjdlogx"],
+        "02628": ["btc_btcclinsx"],
+        "02688": ["btc_btcennhlx"],
+        "02888": ["btc_btcstanx"],
+        "03308": ["btc_btczjinnox"],
+        "03328": ["btc_btcbocomx"],
+        "03690": ["btc_btcmeitx"],
+        "03808": ["btc_btcsinotx"],
+        "03988": ["btc_btcbankcx"],
+        "06181": ["btc_btclaopgx"],
+        "06618": ["btc_btcjdhltx"],
+        "06690": ["btc_btchaierx"],
+        "06862": ["btc_btchaidlx"],
+        "06969": ["btc_btcsmoihx"],
+        "09633": ["btc_btcnongx"],
+        "09660": ["btc_btchrzrbx"],
+        "09961": ["btc_btctcomon"],
+        "09992": ["btc_btcpopmtx"],
+    ]
+
+    static func knownHKDarkPoolCodes(for hkCode: String) -> [String] {
+        hkKnownDarkPoolCodes[hkCode.trimmingCharacters(in: .whitespacesAndNewlines)] ?? []
+    }
+
+    static func isKnownHKDarkPoolCode(_ darkPoolCode: String, forHKCode hkCode: String) -> Bool {
+        let known = knownHKDarkPoolCodes(for: hkCode)
+        guard !known.isEmpty else { return false }
+        let target = darkPoolCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        return known.contains { $0.caseInsensitiveCompare(target) == .orderedSame }
+    }
 
     static func eligible(_ symbol: SymbolID, at date: Date) -> Bool {
         symbol.kind == .stock && [.sh, .sz, .hk, .us].contains(symbol.market)
             && MarketSession.phase(symbol.market, at: date) == .closed
     }
 
-    private static func normalizeCompanyName(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func stripHKBoardSuffix(_ raw: String, stripChineseInlineSuffix: Bool = false) -> String {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "－", with: "-")
             .replacingOccurrences(of: "Ｗ", with: "W")
             .replacingOccurrences(of: "Ｓ", with: "S")
-            .uppercased()
-        for suffix in ["-SW", "-W", "-B"] where text.hasSuffix(suffix) {
-            text = String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "Ｐ", with: "P")
+            .replacingOccurrences(of: "Ｂ", with: "B")
+            .replacingOccurrences(of: "Ｒ", with: "R")
+        let upper = text.uppercased()
+        for suffix in hkBoardSuffixes where upper.hasSuffix(suffix) {
+            return String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if stripChineseInlineSuffix {
+            let inlineSuffixes = ["SWR", "SW", "WP", "WR", "W", "S", "B", "P", "R"]
+            for suffix in inlineSuffixes where upper.hasSuffix(suffix) {
+                let prefix = String(text.dropLast(suffix.count))
+                if let lastScalar = prefix.unicodeScalars.last,
+                   (0x4E00...0x9FFF).contains(lastScalar.value) {
+                    let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+            }
         }
         return text
+    }
+
+    private static func normalizeCompanyName(_ raw: String, stripChineseInlineSuffix: Bool = false) -> String {
+        stripHKBoardSuffix(raw, stripChineseInlineSuffix: stripChineseInlineSuffix).uppercased()
+    }
+
+    static func lookupQuery(for quote: Quote) -> String {
+        if quote.symbol.market == .us {
+            return quote.symbol.code.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if quote.symbol.market == .hk {
+            let stripped = stripHKBoardSuffix(quote.name, stripChineseInlineSuffix: true)
+            return stripped.isEmpty ? quote.name.trimmingCharacters(in: .whitespacesAndNewlines) : stripped
+        }
+        return quote.name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func candidates(_ body: String, matching quote: Quote) -> [SinaDarkPoolCandidate] {
@@ -237,32 +366,92 @@ enum SinaDarkPool {
         return exactMatch ?? sharesSuffixMatch
     }
 
-    static func matches(name: String, code: String = "", quote: Quote, category: String? = nil, last: Double? = nil) -> Bool {
+    static func matches(
+        name: String,
+        code: String = "",
+        quote: Quote,
+        category: String? = nil,
+        last: Double? = nil,
+        provider: String? = nil
+    ) -> Bool {
         let name = name.replacingOccurrences(of: "（", with: "(").replacingOccurrences(of: "）", with: ")")
         let normal = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+        let upperQuoteCode = quote.symbol.code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let upperCode = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let isDex = provider?.localizedCaseInsensitiveContains("DEX") ?? false
+
+        // Verified HK OKX DEX / 1:1 dark-pool codes match directly; price parity and freshness are checked next.
+        if quote.symbol.market == .hk, isKnownHKDarkPoolCode(code, forHKCode: quote.symbol.code) {
+            if let category, category != "5" { return false }
+            if name.lowercased().contains("ipo") { return false }
+            return true
+        }
+
         // Sina intermittently reports US *usdt dark pools as "<TICKER>USDT" instead of "<中文>（暗盘）".
         if quote.symbol.market == .us,
-           code.uppercased() == "BTC_BTC" + quote.symbol.code.uppercased() + "USDT",
-           normal(name) == quote.symbol.code.uppercased() + "USDT" {
+           upperCode == "BTC_BTC" + upperQuoteCode + "USDT",
+           normal(name) == upperQuoteCode + "USDT" {
             if let category, category != "5" { return false }
             if let last {
                 guard quote.last > 0, last >= quote.last * 0.5, last <= quote.last * 2.0 else { return false }
             }
             return category == "5" || last != nil
         }
-        guard name.contains("暗盘"), !name.lowercased().contains("ipo") else { return false }
+
+        // Sina category=5 / OKX DEX tokenized stock dark pools (e.g. MINIMAXB, MINIMAXx, METAB, METAx, COIN)
+        // omit the "暗盘" label.
+        if !name.contains("暗盘") {
+            guard !name.lowercased().contains("ipo") else { return false }
+            if let category, category != "5" { return false }
+            if category == nil, !isDex { return false }
+            guard upperCode.hasPrefix("BTC_BTC") else { return false }
+            let codeTicker = String(upperCode.dropFirst("BTC_BTC".count))
+            let normalName = normal(name)
+            guard !codeTicker.isEmpty,
+                  normalName == codeTicker,
+                  normalName.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
+                return false
+            }
+            let baseToken: String
+            switch quote.symbol.market {
+            case .us:
+                baseToken = upperQuoteCode
+            case .hk:
+                baseToken = normalizeCompanyName(quote.name, stripChineseInlineSuffix: true)
+            default:
+                baseToken = ""
+            }
+            let minLen = quote.symbol.market == .us ? 2 : 3
+            guard baseToken.count >= minLen,
+                  baseToken.count <= 16,
+                  let first = baseToken.first,
+                  first.isASCII && first.isLetter,
+                  baseToken.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
+                return false
+            }
+            let dexSuffixes = ["", "X", "B", "ON", "C"]
+            guard dexSuffixes.contains(where: { normalName == baseToken + $0 }) else { return false }
+            if quote.symbol.market == .us, let last, quote.last > 0 {
+                guard last >= quote.last * 0.4, last <= quote.last * 2.5 else { return false }
+            }
+            return true
+        }
+
+        guard !name.lowercased().contains("ipo") else { return false }
         // Compare whole names, never substrings (e.g. 苹果 must not match 苹果杠杆ETF).
         let parts = name.replacingOccurrences(of: "暗盘", with: "")
-            .split(whereSeparator: { $0 == "(" || $0 == ")" }).map { normal(String($0)) }
-        let cleanQuoteName = normalizeCompanyName(quote.name)
+            .split(whereSeparator: { $0 == "(" || $0 == ")" })
+            .map { normal(String($0)) }
+            .filter { !$0.isEmpty }
+        let cleanQuoteName = normalizeCompanyName(quote.name, stripChineseInlineSuffix: quote.symbol.market == .hk)
         if parts.contains(normal(quote.name)) || (!cleanQuoteName.isEmpty && parts.contains(cleanQuoteName)) {
             return true
         }
         // US wrappers use suffixes such as NVDAx, NVDAB, NVDAon, NVDAc.
         guard quote.symbol.market == .us, let ticker = parts.first else { return false }
         let suffixes = ["", "X", "B", "ON", "C", "USDT"]
-        return suffixes.contains { ticker == quote.symbol.code + $0 }
-            || suffixes.contains { code.uppercased() == "BTC_BTC" + quote.symbol.code + $0 }
+        return suffixes.contains { ticker == upperQuoteCode + $0 }
+            || suffixes.contains { upperCode == "BTC_BTC" + upperQuoteCode + $0 }
     }
 
     static func isUSDTFeed(code: String, provider: String) -> Bool {
@@ -276,6 +465,17 @@ enum SinaDarkPool {
         let suffix = String(code.dropFirst("btc_btc".count)).uppercased()
         let normalName = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         return !suffix.isEmpty && normalName == suffix
+    }
+
+    static func isDexTickerName(code: String, name: String, provider: String, currency: String = "USD") -> Bool {
+        guard provider.localizedCaseInsensitiveContains("DEX"),
+              code.lowercased().hasPrefix("btc_btc") else { return false }
+        let unit = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !unit.isEmpty, unit != "USD" { return false }
+        let suffix = String(code.dropFirst("btc_btc".count)).uppercased()
+        let normalName = name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !suffix.isEmpty, !normalName.contains("IPO"), normalName == suffix else { return false }
+        return normalName.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == ".") }
     }
 
     static func usdtProbeCode(for symbol: SymbolID) -> String? {
@@ -375,6 +575,7 @@ enum SinaDarkPool {
     }
 
     /// Ensures Sina fallback snapshots are expressed in USD; rejects non-US quotes whose local-currency inflation cannot be unwound.
+    /// Non-US DEX quotes are already priced in USD, but still require 1:1 USD parity to block 2:1 / 5:1 / 8:1 US ADR mismatches.
     static func normalizeToUSD(
         _ snapshot: SinaDarkPoolSnapshot,
         for quote: Quote,
@@ -383,7 +584,7 @@ enum SinaDarkPool {
         at date: Date = Date()
     ) -> (snapshot: SinaDarkPoolSnapshot, divisor: Double)? {
         let anchor = referenceQuote ?? quote
-        if anchor.symbol.market == .us || snapshot.info.provider.localizedCaseInsensitiveContains("DEX") {
+        if anchor.symbol.market == .us {
             var copy = snapshot
             copy.info.currency = "USD"
             return (copy, 1.0)
@@ -400,6 +601,14 @@ enum SinaDarkPool {
         guard let localPerUSD = regularRate, localPerUSD > 0 else { return nil }
         let regularUSD = referenceLocal / localPerUSD
         guard regularUSD > 0, regularUSD.isFinite else { return nil }
+
+        if snapshot.info.provider.localizedCaseInsensitiveContains("DEX") {
+            let ratio = snapshot.last / regularUSD
+            guard ratio.isFinite, ratio >= nonUSDexRatioMin, ratio <= nonUSDexRatioMax else { return nil }
+            var copy = snapshot
+            copy.info.currency = "USD"
+            return (copy, 1.0)
+        }
 
         let candidates = [1.0, fx.usdcnh, fx.usdhkd].compactMap { $0 }.filter { $0 > 0 && $0.isFinite }
         var bestDivisor: Double?
@@ -428,9 +637,11 @@ enum SinaDarkPool {
         for record in QuotedRecordScanner.scan(body, prefix: "hq_str_") where record.key.hasPrefix("btc_btc") {
             let f = record.payload.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             let provider = f.count > 15 ? f[15] : ""
+            let currency = f.count > 14 ? f[14] : ""
             guard f.count >= 12,
                   (f[9].contains("暗盘") && !f[9].lowercased().contains("ipo"))
-                    || isUSUsdtTickerName(code: record.key, name: f[9], provider: provider),
+                    || isUSUsdtTickerName(code: record.key, name: f[9], provider: provider)
+                    || isDexTickerName(code: record.key, name: f[9], provider: provider, currency: currency),
                   let rawPrevious = TextDecode.double(f[3]), rawPrevious.isFinite, rawPrevious > 0,
                   let last = TextDecode.double(f[8]), last.isFinite, last > 0,
                   let volume = TextDecode.double(f[10]), volume.isFinite, volume >= 0,
@@ -442,7 +653,7 @@ enum SinaDarkPool {
             let previous = (isUTC0 ? utc0Open : nil) ?? rawPrevious
             guard (last / previous * 100).isFinite else { continue }
             let info = DarkPoolInfo(code: record.key, name: f[9], volume: volume, quotedAt: date,
-                                    currency: f.count > 14 ? f[14] : "", provider: provider,
+                                    currency: currency, provider: provider,
                                     isUTC0Baseline: isUTC0)
             result[record.key] = SinaDarkPoolSnapshot(info: info, last: last, previous: previous)
         }

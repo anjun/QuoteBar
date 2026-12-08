@@ -52,7 +52,15 @@ extension QuoteService {
             let anchorQuote = hkCounterpart.flatMap { hkQuotes[$0] }
             let available: [(SinaDarkPoolSnapshot, Double)] = (lookup?.candidates ?? [])
                 .compactMap { snapshots[$0.code] }
-                .filter { SinaDarkPool.matches(name: $0.info.name, code: $0.info.code, quote: quote, last: $0.last) }
+                .filter {
+                    SinaDarkPool.matches(
+                        name: $0.info.name,
+                        code: $0.info.code,
+                        quote: quote,
+                        last: $0.last,
+                        provider: $0.info.provider
+                    )
+                }
                 .compactMap { SinaDarkPool.normalizeToUSD($0, for: quote, referenceQuote: anchorQuote, fx: fxRates, at: date) }
             if let bestSnapshot = SinaDarkPool.best(available.map(\.0), at: date),
                let matched = available.first(where: { $0.0.info.code == bestSnapshot.info.code }) {
@@ -122,10 +130,16 @@ extension QuoteService {
     func darkPoolLookup(for quote: Quote, at date: Date) async -> SinaDarkPoolLookup {
         let key = "\(quote.symbol.market.rawValue):\(quote.symbol.code):\(quote.name)"
         if let cached = await darkPoolCache.get(key, at: date) { return cached }
+        let knownHKCandidates: [SinaDarkPoolCandidate] = quote.symbol.market == .hk
+            ? SinaDarkPool.knownHKDarkPoolCodes(for: quote.symbol.code).map {
+                SinaDarkPoolCandidate(code: $0, name: quote.name)
+            }
+            : []
         do {
-            // US ticker searches find wrappers even when Tencent and Sina use different names.
+            // US ticker searches find wrappers even when Tencent and Sina use different names;
+            // HK queries strip board suffixes (-W/-SW/-WP/-S) so Sina suggest can match contracts like MINIMAXB.
             // A-share queries also include type 31 (HK) to detect A+H dual-listed counterparts in the same request.
-            let query = quote.symbol.market == .us ? quote.symbol.code : quote.name
+            let query = SinaDarkPool.lookupQuery(for: quote)
             let type = (quote.symbol.market == .sh || quote.symbol.market == .sz) ? "71,31" : "71"
             let url = try urlWithQuery("https://suggest3.sinajs.cn/suggest/", query: [
                 "type": type, "key": query, "name": "suggestdata",
@@ -139,14 +153,19 @@ extension QuoteService {
                !found.contains(where: { $0.code.caseInsensitiveCompare(usdtCode) == .orderedSame }) {
                 found.append(SinaDarkPoolCandidate(code: usdtCode, name: quote.name))
             }
+            // Merge verified HK OKX DEX dark-pool abbreviations (e.g. TENCENTB/XIAOx/MINIMAXB).
+            for known in knownHKCandidates
+                where !found.contains(where: { $0.code.caseInsensitiveCompare(known.code) == .orderedSame }) {
+                found.append(known)
+            }
             let hkCounterpart = SinaDarkPool.hkCounterpart(body, matching: quote)
             let lookup = SinaDarkPoolLookup(candidates: found, hkCounterpart: hkCounterpart)
             await darkPoolCache.set(lookup, key: key, at: date)
             return lookup
         } catch {
-            let empty = SinaDarkPoolLookup(candidates: [], hkCounterpart: nil)
-            await darkPoolCache.set(empty, key: key, at: date, failed: true)
-            return empty
+            let fallback = SinaDarkPoolLookup(candidates: knownHKCandidates, hkCounterpart: nil)
+            await darkPoolCache.set(fallback, key: key, at: date, failed: true)
+            return fallback
         }
     }
 
